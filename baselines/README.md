@@ -25,6 +25,17 @@ python scripts/setup_baselines.py --backend cpu
 
 ## 2. 快速测试
 
+### 双向视差
+
+使用 `--bidirectional --max-disp 32` 测试已知的 +8 和 −8 像素位移。这里双向指左图同一坐标系内的正负视差，输出单张有符号视差图。
+
+```powershell
+python -m baselines.run --synthetic --methods bm sgbm raft igev mocha --bidirectional --max-disp 32 --iters 3
+python -m baselines.run --manifest data/splits/val.jsonl --methods bm sgbm raft igev mocha --bidirectional --max-disp 192 --iters 32 --output out/signed
+```
+
+BM 和 SGBM 使用从 −D 开始的 2D 个视差候选。IGEV 和 MoCha 在 1/4 尺度构建正负代价体，修改视差期望和查找原点。RAFT 将左图向右平移 D 像素，推理后裁回左图并减去 D。原始权重没有在 SPECK3D 上重新训练。带符号模式无需再指定 `--min-disp` 或 `--num-disp`。详见[复现协议和评测命令](../REPRODUCIBILITY.md#signed-disparity)。
+
 没有自己的数据时可以运行带真值的合成测试。第一条适用于最小 OpenCV 环境，第二条需要完整环境。
 
 ```powershell
@@ -71,7 +82,7 @@ python -m baselines.run --manifest data/test.jsonl --methods bm sgbm raft igev m
 - CPU 环境省略 `--device cuda:0`。不同深度算法依次在独立进程中运行，避免同名 `core` 等包冲突。
 - 所有视差采用左图坐标，单位为像素，`d = x_left - x_right`。脚本对 RAFT 的水平光流取负，对 OpenCV 原始输出除以 16。`disparity` 需要同尺寸、单通道的像素视差真值，支持 PFM、NPY、PNG。米制深度需要先根据标定转换为视差。
 - 整批真值统一除以 `--gt-scale`，默认 1。若 PNG 存的是像素视差乘 256，使用 `--gt-scale 256`。默认过滤非有限值和零值，保留负值。`--include-zero` 可保留零值。若提供 `mask`，仅统计其中有限且大于 0 的位置。
-- BM/SGBM 默认 `--min-disp 0 --num-disp 128 --block-size 9`。搜索宽度需为 16 的倍数，窗口边长为 5 到 255 的奇数。存在负视差时可设置 `--min-disp -64 --num-disp 128`。IGEV 和 MoCha 的代价体从零视差开始，范围由 `--max-disp 192` 指定，取 32 的正整数倍。请先确认数据的视差方向适用于这些预训练模型。
+- BM/SGBM 默认 `--min-disp 0 --num-disp 128 --block-size 9`。搜索宽度需为 16 的倍数，窗口边长为 5 到 255 的奇数。未启用 `--bidirectional` 时，IGEV 和 MoCha 的代价体从零视差开始，范围由 `--max-disp 192` 指定，取 32 的正整数倍。请先确认数据的视差方向适用于这些预训练模型。
 - 默认按原图尺寸推理。`--max-width` 可等比缩小大图，搜索范围按缩小后的像素设置。输出用最近邻恢复原图尺寸，并按原宽度与推理宽度之比换算视差。真值始终保持原始分辨率。正式横向比较时请统一推理分辨率并记录参数。
 
 ## 4. 查看结果

@@ -80,15 +80,21 @@ def load_pair(row, gt_scale, include_zero):
     return left, right, gt, valid
 
 
-def synthetic_pair():
+def synthetic_pair(shift=8):
     # Non-multiple of 32 to exercise neural-network padding and restoration.
     rng = np.random.default_rng(42)
     gray = rng.integers(0, 256, (91, 287), dtype=np.uint8)
     left = np.repeat(gray[..., None], 3, axis=2)
     right = np.zeros_like(left)
-    right[:, :-8] = left[:, 8:]
-    gt = np.full(gray.shape, 8, np.float32)
-    gt[:, :8] = 0
+    if not 0 < abs(shift) < gray.shape[1]:
+        raise ValueError("Synthetic shift must be nonzero and smaller than the image width")
+    gt = np.full(gray.shape, shift, np.float32)
+    if shift > 0:
+        right[:, :-shift] = left[:, shift:]
+        gt[:, :shift] = 0
+    else:
+        right[:, -shift:] = left[:, :shift]
+        gt[:, shift:] = 0
     return left, right, gt, gt != 0
 
 
@@ -109,6 +115,12 @@ class Metrics:
         self.error_sum += float(errors[finite].sum())
         for index in range(3):
             self.bad[index] += int(np.count_nonzero(~finite | (errors > index + 1)))
+
+    def merge(self, other):
+        self.pixels += other.pixels
+        self.matched += other.matched
+        self.error_sum += other.error_sum
+        self.bad = [a + b for a, b in zip(self.bad, other.bad)]
 
     def summary(self):
         return {

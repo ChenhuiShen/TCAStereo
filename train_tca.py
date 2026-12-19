@@ -54,12 +54,16 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> None:
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     except TypeError:
         checkpoint = torch.load(path, map_location="cpu")
-    if isinstance(checkpoint, dict) and "model" in checkpoint:
-        checkpoint = checkpoint["model"]
+    if checkpoint.get("format") == "tca-synthetic-fusion-v1":
+        raise ValueError("Use a full initialization checkpoint, not the small demo weights")
+    checkpoint = checkpoint.get("model", checkpoint.get("state_dict", checkpoint))
     checkpoint = {
         key.removeprefix("module."): value for key, value in checkpoint.items()
+        if not key.removeprefix("module.").startswith("depth_prior.")
     }
     missing, unexpected = model.load_state_dict(checkpoint, strict=False)
+    if any(k.startswith("feature.block") for k in missing):
+        raise ValueError("The initialization checkpoint is missing frozen feature extractor weights")
     logging.info("checkpoint loaded: %d missing, %d unexpected keys", len(missing), len(unexpected))
 
 
@@ -89,6 +93,8 @@ def train(args: argparse.Namespace) -> None:
         drop_last=len(dataset) >= args.batch_size,
     )
 
+    # Restored full checkpoints include the frozen EfficientNet feature extractor.
+    args.pretrained_backbone = not args.restore_checkpoint
     model = TCAStereo(args).to(device)
     if args.restore_checkpoint:
         load_checkpoint(model, args.restore_checkpoint)
@@ -198,6 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=666)
     parser.add_argument("--num-steps", type=int, default=400000)
     parser.add_argument("--train-iters", type=int, default=22)
     parser.add_argument("--image-size", nargs=2, type=int, default=[256, 512])
@@ -235,7 +242,7 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    random.seed(666)
-    np.random.seed(666)
-    torch.manual_seed(666)
+    random.seed(arguments.seed)
+    np.random.seed(arguments.seed)
+    torch.manual_seed(arguments.seed)
     train(arguments)

@@ -40,22 +40,23 @@ def run_one(method, args):
             raise FileNotFoundError(f"Missing {path}. Run python -m baselines.weights --methods {method}")
         if not args.custom_weights:
             verify(path, digest)
-        predict = deep_predictor(method, args.weights_dir, args.device, args.iters, args.max_disp)
+        predict = deep_predictor(method, args.weights_dir, args.device, args.iters, args.max_disp,
+                                 args.bidirectional)
     else:
         predict = opencv_predictor(method, args.min_disp, args.num_disp, args.block_size)
 
     metrics = Metrics()
     seconds = 0.0
     scored = count = 0
-    rows = [None] if args.synthetic else records(args)
+    rows = ([8, -8] if args.bidirectional else [8]) if args.synthetic else records(args)
     with (target / "frames.jsonl").open("w", encoding="utf-8") as report:
         for index, row in enumerate(rows):
-            if row is None:
-                left, right, gt, valid = synthetic_pair()
-                source = {"left": "synthetic", "right": "synthetic"}
+            if args.synthetic:
+                left, right, gt, valid = synthetic_pair(row)
+                source = {"left": "synthetic", "right": "synthetic", "shift_px": row}
             else:
                 left, right, gt, valid = load_pair(row, args.gt_scale, args.include_zero)
-                source = {k: str(v) for k, v in row.items() if v is not None}
+                source = {k: str(v.resolve()) for k, v in row.items() if v is not None}
             if index == 0:
                 for _ in range(args.warmup):
                     predict_pair(predict, left, right, args.max_width)
@@ -70,8 +71,8 @@ def run_one(method, args):
                 raise ValueError(f"Non-finite network output for {source['left']}")
             frame = Metrics()
             if gt is not None:
-                metrics.add(disp, gt, valid)
                 frame.add(disp, gt, valid)
+                metrics.merge(frame)
                 scored += 1
             stem = f"{index:06d}"
             np.save(target / f"{stem}.npy", disp)
@@ -96,7 +97,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--methods", nargs="+", choices=["bm", "sgbm", *NETWORKS], default=["bm", "sgbm"])
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--synthetic", action="store_true", help="Fixed 8 px shift with known GT")
+    source.add_argument("--synthetic", action="store_true", help="8 px shift, also -8 with --bidirectional")
     source.add_argument("--manifest", type=Path, help="JSONL with left, right and optional disparity, mask")
     source.add_argument("--left", type=Path)
     parser.add_argument("--right", type=Path)
@@ -106,15 +107,26 @@ def parse_args(argv=None):
     parser.add_argument("--output", type=Path, help="New run directory, defaults to out/baselines/<timestamp>")
     parser.add_argument("--warmup", type=int, default=0, help="Untimed repeats of the first pair")
     parser.add_argument("--max-width", type=int, help="Limit inference width and restore full-resolution disparity")
-    parser.add_argument("--min-disp", type=int, default=0, help="OpenCV search and display minimum")
-    parser.add_argument("--num-disp", type=int, default=128, help="OpenCV search and display width")
+    parser.add_argument("--bidirectional", "--signed", action="store_true",
+                        help="Signed d=x_left-x_right. Set --max-disp D for [-D,D) search")
+    parser.add_argument("--min-disp", type=int, help="OpenCV search and display minimum (default 0)")
+    parser.add_argument("--num-disp", type=int, help="OpenCV search and display width (default 128)")
     parser.add_argument("--block-size", type=int, default=9, help="Odd OpenCV block size")
     parser.add_argument("--weights-dir", type=Path, default=DEFAULT_DIR)
     parser.add_argument("--custom-weights", action="store_true", help="Allow non-release weights with strict key checks")
     parser.add_argument("--device", default="cpu", help="Deep models only, e.g. cpu or cuda:0")
     parser.add_argument("--iters", type=int, default=32, help="Deep model iterations")
-    parser.add_argument("--max-disp", type=int, default=192, help="IGEV and MoCha cost volume range")
+    parser.add_argument("--max-disp", type=int, help="D in pixels (default 192, signed synthetic test 32)")
     args = parser.parse_args(argv)
+    if args.max_disp is None:
+        args.max_disp = 32 if args.bidirectional and args.synthetic else 192
+    if args.bidirectional:
+        if args.min_disp is not None or args.num_disp is not None:
+            parser.error("--bidirectional uses --max-disp alone to set the range")
+        args.min_disp, args.num_disp = -args.max_disp, 2 * args.max_disp
+    else:
+        args.min_disp = 0 if args.min_disp is None else args.min_disp
+        args.num_disp = 128 if args.num_disp is None else args.num_disp
     if bool(args.left) != bool(args.right) or (args.gt and not args.left):
         parser.error("use --left and --right together, optionally with --gt")
     if not np.isfinite(args.gt_scale) or args.gt_scale <= 0:

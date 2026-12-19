@@ -75,6 +75,13 @@ class TriCameraDatasetTests(unittest.TestCase):
             # Texture resize is exactly 1/2 in both dimensions.
             self.assertAlmostEqual(float(sample["calibration"]["K_texture"][0, 0]), 60.0)
             self.assertTrue(bool(sample["valid"].all()))
+            mask = np.ones_like(disparity)
+            mask[2, 3] = 0
+            np.save(root / "mask.npy", mask)
+            dataset.samples[0]["mask"] = "mask.npy"
+            masked = dataset[0]["valid"]
+            self.assertEqual(int(masked.sum()), 23)
+            self.assertEqual(float(masked[0, 1]), 0)
 
 
 if __name__ == "__main__":

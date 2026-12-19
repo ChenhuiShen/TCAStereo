@@ -131,6 +131,12 @@ class TriCameraDataset(Dataset):
         disparity = _load_disparity(paths["disparity"])
         if left.shape[:2] != right.shape[:2] or left.shape[:2] != disparity.shape[:2]:
             raise ValueError(f"left/right/disparity shapes differ for sample {index}")
+        valid = np.isfinite(disparity) & (disparity != 0)
+        if sample.get("mask"):
+            mask = _load_disparity(_resolve(self.base, sample["mask"]))
+            if mask.shape != disparity.shape:
+                raise ValueError(f"mask and disparity shapes differ for sample {index}")
+            valid &= np.isfinite(mask) & (mask > 0)
 
         full_height, full_width = left.shape[:2]
         crop_y = crop_x = 0
@@ -151,6 +157,7 @@ class TriCameraDataset(Dataset):
             disparity = disparity[
                 crop_y : crop_y + crop_height, crop_x : crop_x + crop_width
             ]
+            valid = valid[crop_y : crop_y + crop_height, crop_x : crop_x + crop_width]
 
         texture_height, texture_width = texture.shape[:2]
         target_texture_hw = self.texture_size or (texture_height, texture_width)
@@ -161,7 +168,7 @@ class TriCameraDataset(Dataset):
                 )
             )
 
-        direction = sample.get("rt_direction", self.rt_direction)
+        direction = self.rt_direction or sample.get("rt_direction")
         calibration = _cached_calibration(
             str(paths["calibration"]),
             None if paths["rt"] is None else str(paths["rt"]),
@@ -181,9 +188,7 @@ class TriCameraDataset(Dataset):
             "right": torch.from_numpy(right.copy()).permute(2, 0, 1).float(),
             "texture": torch.from_numpy(texture.copy()).permute(2, 0, 1).float(),
             "disparity": torch.from_numpy(disparity.copy()).unsqueeze(0).float(),
-            "valid": torch.from_numpy(
-                np.isfinite(disparity) & (np.abs(disparity) > 0)
-            ).float(),
+            "valid": torch.from_numpy(valid.copy()).float(),
             "calibration": runtime,
             "paths": {key: str(value) for key, value in paths.items() if value is not None},
         }

@@ -1,0 +1,2 @@
+{"scene_id":"example_A","split":"train","pattern_id":"example_01","left":"example_A/left/001.png","right":"example_A/right/001.png","texture":"example_A/rgb/001.png","disparity":"example_A/disp/001.npy","mask":"example_A/mask/001.png","calibration":"calibration.json","rt":"rt.json"}
+{"scene_id":"example_B","split":"val","pattern_id":"example_02","left":"example_B/left/001.png","right":"example_B/right/001.png","texture":"example_B/rgb/001.png","disparity":"example_B/disp/001.npy","calibration":"calibration.json","rt":"rt.json"}

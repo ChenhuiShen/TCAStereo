@@ -230,7 +230,8 @@ def run_samples(args, model, rows, device):
         np.save(output / f"{stem}_depth_m.npy", depth)
         save_visualization(output / f"{stem}_depth.png", depth, valid)
         Image.fromarray(valid.astype(np.uint8) * 255).save(output / f"{stem}_valid.png")
-        diagnostics = dict(row, inference_seconds=elapsed[-1], valid_depth_fraction=float(valid.mean()),
+        source = {k: str(Path(v).resolve()) if k != "rt_direction" else v for k, v in row.items()}
+        diagnostics = dict(source, inference_seconds=elapsed[-1], valid_depth_fraction=float(valid.mean()),
                            demo_only=args.demo_only, checkpoint=str(args.checkpoint))
         if args.use_gam:
             mask = result["gam_valid_left"].float()

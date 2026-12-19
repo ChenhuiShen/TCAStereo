@@ -1,5 +1,6 @@
 """Load one upstream model per process to isolate their top-level core/nets packages."""
 
+from contextlib import nullcontext
 from importlib import import_module
 import sys
 from types import SimpleNamespace
@@ -54,8 +55,9 @@ def _network(method, max_disp):
         return model_class(args)
 
 
-def deep_predictor(method, directory, device, iters, max_disp):
+def deep_predictor(method, directory, device, iters, max_disp, bidirectional=False):
     import torch
+    from .signed import signed_costs
 
     path = directory / WEIGHTS[method][0]
     if not path.is_file():
@@ -74,13 +76,22 @@ def deep_predictor(method, directory, device, iters, max_disp):
 
     @torch.inference_mode()
     def predict(left, right):
+        # RAFT has all-pairs row correlations. To let its Scene Flow checkpoint
+        # search the requested range in nonnegative coordinates, shift the
+        # left coordinate origin by D and rebase both the output and crop.
+        offset = max_disp if bidirectional and method == "raft" else 0
+        if offset:
+            left = np.pad(left, ((0, 0), (offset, 0), (0, 0)), mode="edge")
+            right = np.pad(right, ((0, 0), (0, offset), (0, 0)), mode="edge")
         pair = [torch.from_numpy(im).permute(2, 0, 1)[None].to(device, torch.float32)
                 for im in (left, right)]
         padder = padder_class(pair[0].shape, divis_by=32)
-        output = model(*padder.pad(*pair), iters=iters, test_mode=True)
+        context = signed_costs(model) if bidirectional and method in ("igev", "mocha") else nullcontext()
+        with context:
+            output = model(*padder.pad(*pair), iters=iters, test_mode=True)
         # RAFT estimates horizontal flow x_right - x_left.
         disp = -output[1] if method == "raft" else output
-        return padder.unpad(disp)[0, 0].float().cpu().numpy()
+        return padder.unpad(disp)[0, 0, :, offset:].float().cpu().numpy() - offset
 
     return predict
 
@@ -100,7 +111,8 @@ def opencv_predictor(method, min_disp, num_disp, block_size):
 
     def predict(left, right):
         height, width = left.shape[:2]
-        if min(height, width) < block_size or width <= num_disp + abs(min_disp) + block_size:
+        required = max(0, min_disp + num_disp) - min(0, min_disp) + block_size
+        if min(height, width) < block_size or width <= required:
             raise ValueError("Image too small. Reduce --num-disp or --block-size.")
         gray = [cv2.cvtColor(im, cv2.COLOR_RGB2GRAY) for im in (left, right)]
         disp = matcher.compute(*gray).astype(np.float32) / 16.0

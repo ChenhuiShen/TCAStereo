@@ -1,5 +1,22 @@
 # TCAStereo
 
+## Reproduction resources
+
+**[SPECK3D dataset.rar on Baidu Netdisk](https://pan.baidu.com/s/1w0DNfxQ6qwRQoeb6KXa3zg?pwd=he2j)** · Extraction code **`he2j`**
+
+| Resource | Entry points |
+| --- | --- |
+| Code and environments | [Reproduction guide](REPRODUCIBILITY.md) · [Training](train_tca.py) · [Inference](infer_tca.py) · [Setup](scripts/setup_tca.py) |
+| Pretrained weights | [Stereo downloads and checksums](baselines/weights.py) · [Depth Anything V2](scripts/setup_tca.py) · [Synthetic fusion demo](weights/tca_synthetic_demo.pth) |
+| Data and calibration | [Index format](configs/speck3d.index.example.jsonl) · [Intrinsics template](configs/calibration.example.json) · [External RT template](configs/rt_left_to_texture.example.json) |
+| Scene partition | [Split and validate manifests](scripts/split_speck3d.py) · [Reported counts and fallback protocol](REPRODUCIBILITY.md#scene-split) |
+| Signed stereo | [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
+| Evaluation | [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
+
+The paper reports 175 training scenes (26,048 pairs) and 21 validation scenes (3,230 pairs). This Git tree provides a runnable synthetic example, calibration templates and scene-level validation tools. The original scene IDs, measured rig parameters and final SPECK3D checkpoints are unverified here. See [release scope](REPRODUCIBILITY.md#release-scope) before comparing against Table 3.
+
+## Architecture
+
 Complete tri-camera data flow:
 
 * The third RGB/texture camera is geometrically related to the left infrared camera through an external rigid transformation (RT).
@@ -112,13 +129,13 @@ python train_tca.py `
   --image-size 256 512 `
   --batch-size 4 `
   --train-iters 22 `
-  --num-steps 20000 `
+  --num-steps 80000 --lr 0.0001 `
   --mixed-precision
 ```
 
 The training script uses AdamW with `beta=(0.9, 0.999)` and a weight decay of `1e-4`, together with polynomial learning-rate decay, initial smooth-L1 supervision, and iterative L1 supervision. Depth Anything V2 remains frozen throughout training.
 
-A legacy SpeckleStereo checkpoint can be loaded for initialization, allowing the stereo backbone parameters to be reused. GEM and FIU contain newly introduced parameters and must therefore be trained or fine-tuned using tri-camera data. If the inference log reports missing parameters for these modules, results produced with randomly initialized parameters must not be treated as representative of the performance reported in the paper.
+Supply a compatible full stereo checkpoint at the example path for initialization. It must contain the frozen feature extractor. GEM and FIU require training or fine-tuning with tri-camera data. Inference checks every enabled stereo and fusion module. The frozen depth prior is supplied separately.
 
 ## 5. Testing
 

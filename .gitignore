@@ -7,3 +7,7 @@ __pycache__/
 /out/
 /checkpoints/
 /.venv*/
+/data/
+/datasets/
+/cache/
+/dataset.rar
