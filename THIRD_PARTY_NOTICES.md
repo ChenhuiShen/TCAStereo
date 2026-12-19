@@ -8,3 +8,15 @@
 - Model weights: ViT-S is Apache-2.0; ViT-B/ViT-L/ViT-G weights are CC-BY-NC-4.0 according to the upstream project.
 
 No Depth Anything V2 model weights are stored in this repository.
+
+## Optional stereo baselines
+
+Git submodules pin the following upstream implementations. Consult each project for its source and model terms.
+
+| Implementation | Submodule revision | Checkpoint source |
+| --- | --- | --- |
+| [RAFT-Stereo](https://github.com/princeton-vl/RAFT-Stereo) | [6e93ed2](https://github.com/princeton-vl/RAFT-Stereo/tree/6e93ed2169bd858dbb43033988563f3b0bb49506) | [Scene Flow](https://drive.google.com/drive/folders/1booUFYEXmsdombVuglatP0nZXb5qI89J) |
+| [IGEV-Stereo](https://github.com/gangweix/IGEV) | [4a3d937](https://github.com/gangweix/IGEV/tree/4a3d937aab788b3ff3ed49b7b5c81340ab46a5eb) | [Scene Flow](https://drive.google.com/file/d/16e9NR_RfzFdYT5mPaGwpjccplCi82C2e/view) |
+| [MoCha-Stereo](https://github.com/ZYangChen/MoCha-Stereo) | [78c5889](https://github.com/ZYangChen/MoCha-Stereo/tree/78c5889c467fe31414c9425f1280afc0a8f6c1a0) | [MoCha-Stereo-V1](https://github.com/ZYangChen/MoCha-Stereo/releases/tag/MoCha-Stereo-V1) |
+
+The setup script downloads the checkpoints separately into `checkpoints/baselines/`. This repository contains their download URLs and verification hashes. BM and SGBM use [OpenCV](https://github.com/opencv/opencv) from the Python environment.

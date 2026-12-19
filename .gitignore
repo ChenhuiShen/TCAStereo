@@ -1,3 +1,8 @@
 *.pth
 *.pt
 *.ckpt
+__pycache__/
+*.py[cod]
+/out/
+/checkpoints/
+/.venv*/

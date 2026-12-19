@@ -23,6 +23,8 @@ train_tca.py                      Tri-camera training
 configs/                          Calibration, RT, and manifest examples
 third_party/Depth-Anything-V2/    Official Depth Anything V2 source code
 tests/test_tca_modules.py         Geometry, gradient, and interface unit tests
+scripts/setup_baselines.py       Isolated environment and synthetic disparity checks
+baselines/run.py                 Stereo baseline inference and evaluation
 ```
 
 ## 1. Installation
@@ -111,11 +113,24 @@ A legacy SpeckleStereo checkpoint can be loaded for initialization, allowing the
 
 ## 5. Testing
 
+### TCAStereo
+
 ```powershell
-python -m py_compile core/TCAStereo.py core/tca/*.py train_tca.py infer_tca.py
+python -m unittest discover -s tests -p "test_t*.py" -v
 ```
 
 The unit tests cover RT direction and unit handling, RANSAC-based global alignment, GEM gradient propagation, FIU valid-region handling, and the Depth Anything V2 tensor interface.
+
+### Stereo baselines
+
+Run BM, SGBM, RAFT-Stereo, IGEV-Stereo and MoCha-Stereo on the same rectified pairs. The setup script creates an isolated environment, initializes the three Git submodules, verifies the Scene Flow weights and tests an 8 px shift. Run from the repository root with Git and Python 3.9–3.12.
+
+```powershell
+python scripts/setup_baselines.py --backend cpu
+.\.venv-baselines\Scripts\python.exe -m baselines.run --manifest configs/baselines.example.jsonl --methods bm sgbm raft igev mocha --max-width 224 --num-disp 64 --iters 3
+```
+
+On Linux, use `./.venv-baselines/bin/python` for the second command. For BM and SGBM alone, run `python scripts/setup_baselines.py --backend opencv`. See the [deployment and evaluation guide (中文)](baselines/README.md) for individual commands, CUDA, custom pairs, ground truth and metrics. Each run writes a separate `summary.csv` under `out/baselines/`.
 
 ## 6. Practical Data Acquisition Considerations
 
