@@ -29,6 +29,14 @@ baselines/run.py                 Stereo baseline inference and evaluation
 
 ## 1. Installation
 
+For tri-camera inference, see [环境准备、演示权重与三目推理](INFERENCE.md). The following command sets up an isolated environment and runs the synthetic demo on CPU.
+
+```powershell
+python scripts/setup_tca.py --backend cpu --encoder vits --demo
+```
+
+The included weights cover GEM and FIU after eight synthetic optimization steps. The script downloads the stereo base and builds a full demo checkpoint locally. Use a calibrated, trained checkpoint for actual measurements.
+
 It is recommended to create a CUDA-enabled PyTorch environment before installing the dependencies:
 
 ```powershell
@@ -80,6 +88,7 @@ python infer_tca.py `
 By default, inference performs 32 FIU iterations, consistent with the setting used in the paper. The following files are generated for each sample:
 
 * `*_disparity.npy/.pfm/.png`: final disparity;
+* `*_depth_m.npy` and `*_valid.png` contain final left-camera depth in metres and its valid mask.
 * `*_aligned_depth.npy/.png`: monocular depth aligned by GAM and transformed into the left-camera coordinate system;
 * `*_alignment.json`: `alpha`, `beta`, projection coverage, and runtime statistics.
 

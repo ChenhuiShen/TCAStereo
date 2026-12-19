@@ -328,9 +328,8 @@ class SubModule(nn.Module):
 
 
 class Feature(SubModule):
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super(Feature, self).__init__()
-        pretrained = True
         # efficientnetv2_l   91.5M 91557602
         config = {'url': '', 'file': 'pretrain/tf_efficientnetv2_l-d664b728.pth', 'input_size': (3, 384, 384),
                   'pool_size': (12, 12), 'interpolation': 'bicubic', 'mean': (0.5, 0.5, 0.5),
@@ -339,7 +338,7 @@ class Feature(SubModule):
         model = timm.create_model('tf_efficientnetv2_l',
                                   pretrained=pretrained,
                                   features_only=True,
-                                  pretrained_cfg=config)
+                                  pretrained_cfg=config if pretrained else None)
         chans = [32, 64, 96, 224, 384]
 
         layers = [1,2,3,5,6]

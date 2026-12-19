@@ -243,7 +243,8 @@ class CameraCalibration:
                 (batch_size,), self.baseline, device=device, dtype=dtype
             ),
             "disparity_offset": torch.full(
-                (batch_size,), self.disparity_offset, device=device, dtype=dtype
+                (batch_size,), self.disparity_offset * left_image_size[0] / left_source[0],
+                device=device, dtype=dtype
             ),
             "disparity_sign": torch.full(
                 (batch_size,), self.disparity_sign, device=device, dtype=dtype

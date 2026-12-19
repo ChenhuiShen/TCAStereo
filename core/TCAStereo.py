@@ -166,6 +166,7 @@ class TCAStereo(SpeckleStereo):
             final_correlation_volume.float(),
             radius=self.args.corr_radius,
             num_levels=self.args.corr_levels,
+            zero_index=self.args.max_disp // 4 if self.shining else 0,
         )
         batch, _, height, width = match_left.shape
         coords = (
@@ -176,7 +177,7 @@ class TCAStereo(SpeckleStereo):
         disp = init_disp
         disp_preds = []
         fiu_attention = []
-        net_cell = None
+        net_cell = net_list
 
         for iteration in range(iters):
             disp = disp.detach()
@@ -184,6 +185,7 @@ class TCAStereo(SpeckleStereo):
             with autocast(enabled=self.args.mixed_precision):
                 if self.args.n_gru_layers == 3 and self.args.slow_fast_gru:
                     net_list = self.update_block(
+                        net_cell,
                         net_list,
                         inp_list,
                         iter16=True,
@@ -193,6 +195,7 @@ class TCAStereo(SpeckleStereo):
                     )
                 if self.args.n_gru_layers >= 2 and self.args.slow_fast_gru:
                     net_list = self.update_block(
+                        net_cell,
                         net_list,
                         inp_list,
                         iter16=self.args.n_gru_layers == 3,
@@ -200,8 +203,6 @@ class TCAStereo(SpeckleStereo):
                         iter04=False,
                         update=False,
                     )
-                if net_cell is None:
-                    net_cell = net_list
                 net_cell, net_list, mask_feat_4, stereo_residual = self.update_block(
                     net_cell,
                     net_list,

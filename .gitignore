@@ -1,4 +1,5 @@
 *.pth
+!/weights/tca_synthetic_demo.pth
 *.pt
 *.ckpt
 __pycache__/

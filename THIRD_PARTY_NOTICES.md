@@ -20,3 +20,7 @@ Git submodules pin the following upstream implementations. Consult each project 
 | [MoCha-Stereo](https://github.com/ZYangChen/MoCha-Stereo) | [78c5889](https://github.com/ZYangChen/MoCha-Stereo/tree/78c5889c467fe31414c9425f1280afc0a8f6c1a0) | [MoCha-Stereo-V1](https://github.com/ZYangChen/MoCha-Stereo/releases/tag/MoCha-Stereo-V1) |
 
 The setup script downloads the checkpoints separately into `checkpoints/baselines/`. This repository contains their download URLs and verification hashes. BM and SGBM use [OpenCV](https://github.com/opencv/opencv) from the Python environment.
+
+## TCAStereo demonstration
+
+The local stereo backbone uses the multi-scale cost aggregation and recurrent architecture of [MoCha-Stereo](https://github.com/ZYangChen/MoCha-Stereo). The demo initializes compatible layers from its Scene Flow weights, adapts three MCCV filters and omits the refinement head. The bundled synthetic checkpoint contains only the local GEM and FIU parameters. The setup script assembles the full demonstration model on the user's machine.

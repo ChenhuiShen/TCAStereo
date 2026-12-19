@@ -1,0 +1,3 @@
+-r baselines/requirements-deep.txt
+imageio==2.37.0
+PyYAML==6.0.2

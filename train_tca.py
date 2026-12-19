@@ -183,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rt", help="external left-to-texture RT (optional per sample)")
     parser.add_argument(
         "--rt-direction",
-        default="left_to_texture",
+        default=None,
         choices=["left_to_texture", "texture_to_left"],
     )
     parser.add_argument("--depth-anything-repo", default="third_party/Depth-Anything-V2")
