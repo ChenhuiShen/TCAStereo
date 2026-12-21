@@ -1,0 +1,129 @@
+{
+  "source": "R7, sections 3.4, 3.5, 4.1, 4.2, 4.4, 4.6 and Tables 1-12",
+  "speck3d": {
+    "width": 640,
+    "height": 512,
+    "patterns": 9,
+    "train": {
+      "scenes": 175,
+      "pairs": 22818
+    },
+    "test": {
+      "scenes": 21,
+      "pairs": 3230
+    },
+    "retained_pairs": 26048,
+    "candidate_test_pairs": 3518,
+    "rejected_pairs": 288,
+    "sgm_filter": {
+      "bad_threshold_px": 3,
+      "reject_above_pct": 5
+    },
+    "nominal_disparity_bounds_px": [-512, 512],
+    "prior": "third_rgb",
+    "reference": "x_right_minus_x_left",
+    "scanner": "FreeScan Combo",
+    "registration": "SVD",
+    "independent_reference_test_frames": 200,
+    "perturbations": {
+      "normal_offsets_mm": [-0.02, 0.02],
+      "rectified_translation_axes": ["x", "y", "z"],
+      "translations_mm": [-0.36, 0.36],
+      "right_cx_shifts_px": [-0.28, 0, 0.28],
+      "rms_cutoffs_px": [0.25, 0.35]
+    }
+  },
+  "public_benchmarks": {
+    "prior": "native_left",
+    "SceneFlow": {
+      "train_pairs": 35454,
+      "test_pairs": 4379,
+      "size_wh": [960, 540],
+      "bounds_px": [0, 192]
+    },
+    "kitti2012": {
+      "labeled": 194,
+      "test": 195,
+      "size_wh": [1240, 376],
+      "split_seed": 42,
+      "train": 155,
+      "val": 39,
+      "bounds_px": [0, 192]
+    },
+    "kitti2015": {
+      "labeled": 200,
+      "test": 200,
+      "size_wh": [1242, 374],
+      "split_seed": 42,
+      "train": 160,
+      "val": 40,
+      "bounds_px": [0, 192]
+    },
+    "middlebury": {
+      "weights": "SceneFlow",
+      "resolution": "half",
+      "bound_px": 512
+    },
+    "eth3d": {
+      "weights": "SceneFlow",
+      "resolution": "native",
+      "bound_px": 128
+    }
+  },
+  "training": {
+    "device": "NVIDIA RTX 4090D",
+    "optimizer": "AdamW",
+    "betas": [0.9, 0.999],
+    "weight_decay": 0.0001,
+    "gamma": 0.9,
+    "batch_size": 4,
+    "iterations": 22,
+    "sceneflow": {
+      "steps": 400000,
+      "initial_lr": 0.0002,
+      "schedule": "polynomial",
+      "crop_wh": [512, 256],
+      "augmentation": ["random crop", "color jitter", "gamma correction"]
+    },
+    "kitti": {
+      "steps": 50000,
+      "lr": 0.0001
+    },
+    "speck3d": {
+      "steps": 80000,
+      "lr": 0.0001
+    }
+  },
+  "model": {
+    "update": "ConvGRU",
+    "hidden_channels": [128, 128, 128],
+    "lookup_radius": 4,
+    "prior": "Depth Anything V2",
+    "vit_l_total_params_m": 46.1,
+    "vit_l_trainable_params_m": 17.05,
+    "gam": {
+      "cue": "1/max(q_m,1e-6)",
+      "max_points": 50000,
+      "draws": 128,
+      "min_support": 32,
+      "min_threshold_m": 0.05,
+      "range_fraction": 0.01,
+      "min_delta_fp32_eps": 32
+    }
+  },
+  "evaluation": {
+    "iterations": 32,
+    "reference_seeds": [0, 1, 2, 3, 4],
+    "checkpoint": "final",
+    "sd_ddof": 1,
+    "bad_thresholds_px": [1, 2, 3],
+    "boundary_jump_gt_px": 3,
+    "boundary_neighbors": 4,
+    "boundary_dilation_px": 0,
+    "scene_bootstrap": {
+      "seed": 2026,
+      "draws": 10000,
+      "percentiles": [2.5, 97.5]
+    }
+  }
+}

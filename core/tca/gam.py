@@ -21,6 +21,10 @@ class GAMResult:
     stereo_depth_texture: torch.Tensor
     alpha: torch.Tensor
     beta: torch.Tensor
+    aligned_disparity_left: torch.Tensor
+    fit_valid: torch.Tensor
+    fit_points: torch.Tensor
+    consensus: torch.Tensor
 
 
 def _as_batch_tensor(
@@ -64,6 +68,9 @@ class GlobalAlignmentModule(nn.Module):
         max_depth: float = 1e4,
         min_abs_disparity: float = 1e-3,
         hole_fill_iterations: int = 1,
+        r7: bool = False,
+        prior_view: str = "texture",
+        fixed_alignment: Optional[Tuple[float, float]] = None,
     ) -> None:
         super().__init__()
         self.ransac_iterations = int(ransac_iterations)
@@ -73,7 +80,18 @@ class GlobalAlignmentModule(nn.Module):
         self.min_depth = float(min_depth)
         self.max_depth = float(max_depth)
         self.min_abs_disparity = float(min_abs_disparity)
-        self.hole_fill_iterations = int(hole_fill_iterations)
+        self.r7 = r7
+        self.prior_view = prior_view
+        self.fixed_alignment = fixed_alignment
+        if prior_view not in ("texture", "left"):
+            raise ValueError("prior_view must be texture or left")
+        if not r7 and (prior_view != "texture" or fixed_alignment is not None):
+            raise ValueError("Left-view and fixed alignment require the R7 model")
+        if r7 and (self.min_points < 2 or self.ransac_iterations < 1):
+            raise ValueError("R7 requires two or more points and positive RANSAC iterations")
+        if fixed_alignment is not None and not torch.isfinite(torch.as_tensor(fixed_alignment)).all():
+            raise ValueError("Fixed alignment requires finite scale and bias")
+        self.hole_fill_iterations = 0 if r7 else int(hole_fill_iterations)
 
     @staticmethod
     def _scale_intrinsics_batch(
@@ -182,7 +200,7 @@ class GlobalAlignmentModule(nn.Module):
         beta = y_mean - alpha * x_mean
         return alpha, beta
 
-    def _ransac_fit(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, bool]:
+    def _ransac_fit(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, bool, int]:
         x = x.detach()
         y = y.detach()
         finite = torch.isfinite(x) & torch.isfinite(y)
@@ -192,11 +210,14 @@ class GlobalAlignmentModule(nn.Module):
                 0, x.numel() - 1, self.max_points, device=x.device
             ).long()
             x, y = x[keep], y[keep]
+        if self.fixed_alignment is not None:
+            scale, bias = self.fixed_alignment
+            return x.new_tensor(scale), x.new_tensor(bias), x.numel() > 0, 0
         if x.numel() < 2:
-            return x.new_tensor(1.0), x.new_tensor(0.0), False
+            return x.new_tensor(1.0), x.new_tensor(0.0), False, 0
         if x.numel() < self.min_points or self.ransac_iterations <= 0:
             alpha, beta = self._linear_fit(x, y)
-            return alpha.detach(), beta.detach(), x.numel() >= self.min_points
+            return alpha.detach(), beta.detach(), x.numel() >= self.min_points, x.numel()
 
         first = torch.randint(x.numel(), (self.ransac_iterations,), device=x.device)
         second = torch.randint(x.numel(), (self.ransac_iterations,), device=x.device)
@@ -204,7 +225,7 @@ class GlobalAlignmentModule(nn.Module):
         usable = dx.abs() > torch.finfo(x.dtype).eps * 32
         if not usable.any():
             alpha, beta = self._linear_fit(x, y)
-            return alpha.detach(), beta.detach(), False
+            return alpha.detach(), beta.detach(), False, 0
         alpha_candidates = (y[second][usable] - y[first][usable]) / dx[usable]
         beta_candidates = y[first][usable] - alpha_candidates * x[first][usable]
 
@@ -226,9 +247,10 @@ class GlobalAlignmentModule(nn.Module):
                 best_inliers = inliers[int(local_index)]
         if best_inliers is None or best_inliers.sum() < 2:
             alpha, beta = self._linear_fit(x, y)
-            return alpha.detach(), beta.detach(), False
+            return alpha.detach(), beta.detach(), False, 0
         alpha, beta = self._linear_fit(x[best_inliers], y[best_inliers])
-        return alpha.detach(), beta.detach(), int(best_inliers.sum()) >= self.min_points
+        success = best_score >= self.min_points and bool(torch.isfinite(alpha) & torch.isfinite(beta))
+        return alpha.detach(), beta.detach(), success, best_score
 
     @staticmethod
     def _fill_small_holes(
@@ -268,10 +290,6 @@ class GlobalAlignmentModule(nn.Module):
         disparity = initial_disparity.float()
         mono_depth = monocular_depth_texture.float()
         K_left = _as_batch_tensor(calibration, "K_left", batch, device, torch.float32)
-        K_texture = _as_batch_tensor(calibration, "K_texture", batch, device, torch.float32)
-        transform = _as_batch_tensor(
-            calibration, "T_left_to_texture", batch, device, torch.float32
-        )
         baseline = _as_batch_tensor(
             calibration, "baseline", batch, device, torch.float32
         ).reshape(batch, 1, 1, 1)
@@ -301,25 +319,32 @@ class GlobalAlignmentModule(nn.Module):
             valid_disparity, stereo_depth_left, torch.zeros_like(stereo_depth_left)
         )
 
-        stereo_depth_texture, stereo_valid_texture = self._project_depth(
-            stereo_depth_left,
-            K_left_low,
-            transform,
-            K_texture,
-            (texture_h, texture_w),
-        )
+        if self.prior_view == "left":
+            mono_depth = F.interpolate(mono_depth, size=(low_h, low_w), mode="bilinear", align_corners=False)
+            stereo_depth_texture, stereo_valid_texture = stereo_depth_left, valid_disparity
+        else:
+            K_texture = _as_batch_tensor(calibration, "K_texture", batch, device, torch.float32)
+            transform = _as_batch_tensor(calibration, "T_left_to_texture", batch, device, torch.float32)
+            stereo_depth_texture, stereo_valid_texture = self._project_depth(
+                stereo_depth_left, K_left_low, transform, K_texture, (texture_h, texture_w)
+            )
 
+        support = stereo_valid_texture & torch.isfinite(mono_depth)
+        if self.r7:
+            # q_m is relative inverse depth. Clip only after checking raw finiteness.
+            mono_depth = torch.where(support, mono_depth.clamp_min(1e-6).reciprocal(), 0.0)
+        fit_points = support.flatten(1).sum(1).clamp_max(self.max_points)
+        consensus = []
         alpha_values = []
         beta_values = []
         fit_valid_values = []
         for batch_index in range(batch):
-            valid = stereo_valid_texture[batch_index, 0] & torch.isfinite(
-                mono_depth[batch_index, 0]
-            )
-            alpha, beta, fit_valid = self._ransac_fit(
+            valid = support[batch_index, 0]
+            alpha, beta, fit_valid, count = self._ransac_fit(
                 mono_depth[batch_index, 0][valid],
                 stereo_depth_texture[batch_index, 0][valid],
             )
+            consensus.append(count)
             alpha_values.append(alpha)
             beta_values.append(beta)
             fit_valid_values.append(fit_valid)
@@ -336,30 +361,37 @@ class GlobalAlignmentModule(nn.Module):
             & (aligned_texture > self.min_depth)
             & (aligned_texture < self.max_depth)
         )
+        if self.r7:
+            valid_texture &= support
         aligned_texture = torch.where(
             valid_texture, aligned_texture, torch.zeros_like(aligned_texture)
         )
 
-        aligned_left, valid_left = self._project_depth(
-            aligned_texture,
-            K_texture,
-            torch.linalg.inv(transform),
-            K_left_low,
-            (low_h, low_w),
-        )
-        valid_left &= fit_valid
+        if self.prior_view == "left":
+            aligned_left, valid_left = aligned_texture, valid_texture
+        else:
+            aligned_left, valid_left = self._project_depth(
+                aligned_texture, K_texture, torch.linalg.inv(transform), K_left_low, (low_h, low_w)
+            )
+        valid_left = valid_left & fit_valid
         aligned_left = torch.where(valid_left, aligned_left, torch.zeros_like(aligned_left))
         if self.hole_fill_iterations > 0:
             aligned_left, valid_left = self._fill_small_holes(
                 aligned_left, valid_left, self.hole_fill_iterations
             )
 
+        aligned_disparity = offset_low + sign * focal_x * baseline / aligned_left.clamp_min(self.min_depth)
+        aligned_disparity = torch.where(valid_left, aligned_disparity, 0.0)
         return GAMResult(
+            aligned_disparity_left=aligned_disparity,
+            fit_valid=fit_valid.reshape(batch),
+            fit_points=fit_points,
+            consensus=torch.tensor(consensus, device=device),
             aligned_depth_left=aligned_left.to(initial_disparity.dtype),
             valid_left=valid_left,
             aligned_depth_texture=aligned_texture.to(initial_disparity.dtype),
             valid_texture=valid_texture,
             stereo_depth_texture=stereo_depth_texture.to(initial_disparity.dtype),
-            alpha=alpha.reshape(batch).to(initial_disparity.dtype),
-            beta=beta.reshape(batch).to(initial_disparity.dtype),
+            alpha=alpha.reshape(batch),
+            beta=beta.reshape(batch),
         )

@@ -1,0 +1,5 @@
+panel,id,input,alignment,epe_px,epe_px_sd,bad1_pct,bad1_pct_sd,bad2_pct,bad2_pct_sd,bad3_pct,bad3_pct_sd,b_epe_px,b_epe_px_sd
+a,A,stereo,stereo,0.62,0.02,7.12,0.06,2.38,0.04,1.28,0.03,1.45,0.04
+a,B,left_ir,fixed,0.57,0.02,6.58,0.05,2.18,0.03,1.16,0.02,1.32,0.04
+a,C,third_rgb,fixed,0.54,0.01,6.31,0.05,2.04,0.03,1.07,0.02,1.23,0.04
+a,E,third_rgb,gam,0.49,0.01,5.97,0.04,1.83,0.02,0.95,0.01,1.08,0.03

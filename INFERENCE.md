@@ -2,6 +2,16 @@
 
 在项目根目录运行。安装需要 64 位 Python 3.9–3.12，已在 Windows、Python 3.12、CPU 上测试。三目推理使用仓库内的 `core/`、`nets/` 和 Depth Anything V2 源码，无需初始化对比算法的 Git 子模块。
 
+## R7 推理入口
+
+[实验参数](results/r7/protocol.json)和[论文表格](results/r7/README.md)按最新稿整理。[实拍标定样例](configs/capture/README.md)给出了内参、左相机到纹理相机的 RT 以及参考像素统计。
+
+- 使用 R7 三层 ConvGRU 和视差门控时，将训练与推理入口同时设为 `--architecture r7`。三目模型使用 `--prior-view texture`，SPECK3D 配置为 `--shining --max-disp 512 --valid-iters 32`。
+- 原生左图先验使用 `--architecture r7 --prior-view left`，提供左相机内参、基线和主点差。SceneFlow、KITTI 使用 `--no-shining --max-disp 192`。缓存保存 Depth Anything V2 的原始相对逆深度。
+- `--bypass-gate` 让每一步门控恒为 1，复用完整权重。`--rgb-factor 0.5` 将在线第三相机输入亮度乘以 0.5。`run.json` 保存配置与权重校验值，各帧 `*_alignment.json` 保存拟合点数、内点数、投影覆盖率与末次门控均值。
+
+[训练、推理及评测命令](REPRODUCIBILITY.md#one-speck3d-run)可直接按数据路径调整。以下合成演示使用默认 `legacy` 分支。
+
 ## 一条命令完成安装与演示
 
 ```powershell
@@ -18,7 +28,7 @@ python scripts/setup_tca.py --backend cpu --encoder vits --demo
 
 [融合权重](weights/tca_synthetic_demo.pth) 只包含 GEM、FIU 参数。在固定双目主干的情况下，用合成双平面散斑数据做了 **8 步** SGD 更新。GAM 使用几何投影和 RANSAC，无需学习权重。演示使用 MoCha-Stereo 的 Scene Flow 权重初始化兼容层，对三个 MCCV 卷积沿输入通道拆分求和，省略原模型的 REMP 头。演示使用非负视差和 192 像素搜索范围。
 
-**该权重仅供验证流程。** 样例的单目先验由合成场景几何加噪生成。它和随机初始化的环境自检都不能用于论文精度复现或工业测量。演示输出的 JSON 中有 `"demo_only": true`。
+**该权重仅供验证流程。** 样例的单目先验由合成场景几何加噪生成。样例用于检查文件读写、相机变换和融合流程。演示输出的 JSON 中有 `"demo_only": true`。
 
 安装时加 `--demo` 会生成以下文件。
 
@@ -56,7 +66,7 @@ python scripts/setup_tca.py --backend cpu --encoder vits --demo
   --device cpu --output-directory out/tca_online
 ```
 
-用于正式数据时，将 `--checkpoint` 切换到训练得到的完整 TCAStereo 权重，按训练设置匹配 `--shining`、`--max-disp`、编码器和网络参数。小图示例把单目输入短边设为 98，常规默认值为 518，默认迭代 32 次。GPU 使用 `--device cuda:0`，可选 `--mixed-precision`。完整推理权重已经包含特征提取器，无需另外准备 EfficientNet 文件。模型只加载匹配的参数，缺失启用模块的权重会报错。冻结的单目模型单独提供。
+用于正式数据时，将 `--checkpoint` 切换到训练得到的完整 TCAStereo 权重，按训练设置匹配 `--shining`、`--max-disp`、编码器和网络参数。小图示例把单目输入短边设为 98，常规默认值为 518，默认迭代 32 次。GPU 使用 `--device cuda:0`，可选 `--mixed-precision`。完整推理权重已经包含特征提取器，无需另外准备 EfficientNet 文件。加载时逐项核对启用模块的参数。冻结的单目模型单独提供。
 
 ## 多帧推理与缓存
 

@@ -13,6 +13,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from scripts.run_record import git_revision, record_run
 from core.TCAStereo import TCAStereo
 from core.tri_camera_dataset import TriCameraDataset
 
@@ -24,18 +25,24 @@ def sequence_loss(
     valid: torch.Tensor,
     gamma: float = 0.9,
     max_disparity: float = 256.0,
+    loss_protocol: str = "r7",
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
     predictions = list(disparity_predictions)
     if not predictions:
         raise ValueError("at least one iterative prediction is required")
     valid = valid.unsqueeze(1) if valid.ndim == 3 else valid
-    valid = valid.bool() & torch.isfinite(ground_truth) & (ground_truth.abs() < max_disparity)
+    valid = valid.bool() & torch.isfinite(ground_truth)
+    if loss_protocol == "legacy":
+        valid &= ground_truth.abs() < max_disparity
+    elif loss_protocol != "r7":
+        raise ValueError("Unknown loss protocol")
     if not valid.any():
         raise ValueError("the batch contains no valid disparity pixels")
 
-    loss = F.smooth_l1_loss(initial_prediction[valid], ground_truth[valid])
-    denominator = max(len(predictions) - 1, 1)
-    adjusted_gamma = gamma ** (15.0 / denominator)
+    # Eq. 10 supervises the final iterate with both smooth L1 and the last sequence term.
+    primary = predictions[-1] if loss_protocol == "r7" else initial_prediction
+    loss = F.smooth_l1_loss(primary[valid], ground_truth[valid])
+    adjusted_gamma = gamma if loss_protocol == "r7" else gamma ** (15.0 / max(len(predictions) - 1, 1))
     for index, prediction in enumerate(predictions):
         weight = adjusted_gamma ** (len(predictions) - index - 1)
         loss = loss + weight * (prediction - ground_truth).abs()[valid].mean()
@@ -61,6 +68,11 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> None:
         key.removeprefix("module."): value for key, value in checkpoint.items()
         if not key.removeprefix("module.").startswith("depth_prior.")
     }
+    # A legacy stereo initialization can supply shared layers to a new R7 run.
+    if getattr(model, "r7", False) and any(k.startswith("update_block.lstm") for k in checkpoint):
+        checkpoint = {k: v for k, v in checkpoint.items()
+                      if not k.startswith(("update_block.", "context_zqr_convs.", "fiu."))}
+        logging.info("Initializing R7 ConvGRU, context gates and disparity FIU from scratch")
     missing, unexpected = model.load_state_dict(checkpoint, strict=False)
     if any(k.startswith("feature.block") for k in missing):
         raise ValueError("The initialization checkpoint is missing frozen feature extractor weights")
@@ -69,6 +81,8 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> None:
 
 def train(args: argparse.Namespace) -> None:
     device = torch.device(args.device)
+    if args.loss_protocol is None:
+        args.loss_protocol = args.architecture
     dataset = TriCameraDataset(
         args.manifest,
         calibration_path=args.calibration,
@@ -77,8 +91,12 @@ def train(args: argparse.Namespace) -> None:
         crop_size=args.image_size,
         texture_size=args.texture_size,
         random_crop=True,
+        include_zero=args.include_zero,
+        gt_convention=args.gt_convention,
+        gt_scale=args.gt_scale,
+        prior_view=args.prior_view,
     )
-    if args.depth_anything_checkpoint is None and not all(
+    if args.use_gam and args.depth_anything_checkpoint is None and not all(
         sample.get("mono_depth") for sample in dataset.samples
     ):
         raise ValueError(
@@ -116,6 +134,9 @@ def train(args: argparse.Namespace) -> None:
     )
     output_directory = Path(args.output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
+    revision = git_revision()
+    record_run(output_directory, args, model, {"initialization": args.restore_checkpoint,
+                                               "prior": args.depth_anything_checkpoint})
 
     step = 0
     while step < args.num_steps:
@@ -155,6 +176,7 @@ def train(args: argparse.Namespace) -> None:
                     valid,
                     gamma=args.loss_gamma,
                     max_disparity=args.max_disp,
+                    loss_protocol=args.loss_protocol,
                 )
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
@@ -176,7 +198,7 @@ def train(args: argparse.Namespace) -> None:
             if step % args.save_frequency == 0 or step == args.num_steps:
                 destination = output_directory / f"tca_step_{step:07d}.pth"
                 torch.save(
-                    {"model": model.state_dict(), "step": step, "args": vars(args)},
+                    {"model": model.state_dict(), "step": step, "args": vars(args), "git": revision},
                     destination,
                 )
                 logging.info("saved %s", destination)
@@ -211,12 +233,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--texture-size", nargs=2, type=int)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
+    parser.add_argument("--gt-convention", choices=("left-right", "right-left"), default="left-right")
+    parser.add_argument("--gt-scale", type=float, default=1.0)
+    parser.add_argument("--include-zero", action="store_true")
+    parser.add_argument("--loss-protocol", choices=("r7", "legacy"), help="Defaults to the architecture")
     parser.add_argument("--loss-gamma", type=float, default=0.9)
     parser.add_argument("--clip-gradient", type=float, default=1.0)
     parser.add_argument("--mixed-precision", action="store_true")
     parser.add_argument("--log-frequency", type=int, default=100)
     parser.add_argument("--save-frequency", type=int, default=2000)
 
+    parser.add_argument("--architecture", choices=("legacy", "r7"), default="legacy")
+    parser.add_argument("--prior-view", choices=("texture", "left"), default="texture")
+    parser.add_argument("--fixed-alignment", type=float, nargs=2, metavar=("ALPHA", "BETA"),
+                        help="Frozen reciprocal-cue fit in metres for the R7 model")
     parser.add_argument("--use-gem", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--use-gam", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--use-fiu", action=argparse.BooleanOptionalAction, default=True)

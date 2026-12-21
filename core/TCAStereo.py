@@ -14,6 +14,7 @@ from core.submodule import (
     disparity_regression,
     dispartty_regression_shining,
 )
+from core.tca.fiu import DisparityFusionUnit
 from core.tca import (
     DepthAnythingV2Prior,
     FusionIterationUnit,
@@ -31,25 +32,33 @@ class TCAStereo(SpeckleStereo):
         self.use_gam = bool(getattr(args, "use_gam", True))
         self.use_fiu = bool(getattr(args, "use_fiu", True))
 
+        self.bypass_gate = bool(getattr(args, "bypass_gate", False))
+        self.prior_view = getattr(args, "prior_view", "texture")
+        if self.bypass_gate and not (self.use_gam and self.use_fiu):
+            raise ValueError("Fixed-weight gate bypass requires both GAM and FIU")
+        if self.r7 and self.use_fiu and not self.use_gam:
+            raise ValueError("The R7 FIU consumes GAM disparity. For stereo use --no-use-gam --no-use-fiu")
         self.gem = GeometricEnhancementModule() if self.use_gem else None
         self.gam = (
             GlobalAlignmentModule(
                 ransac_iterations=int(getattr(args, "gam_ransac_iterations", 128)),
                 ransac_threshold=float(getattr(args, "gam_ransac_threshold", 0.05)),
                 min_points=int(getattr(args, "gam_min_points", 32)),
+                r7=self.r7, prior_view=self.prior_view,
+                fixed_alignment=getattr(args, "fixed_alignment", None),
             )
             if self.use_gam
             else None
         )
-        self.fiu = (
-            FusionIterationUnit(hidden_channels=int(getattr(args, "fiu_hidden_dim", 32)))
-            if self.use_fiu
-            else None
-        )
+        self.fiu = None
+        if self.use_fiu:
+            hidden = int(getattr(args, "fiu_hidden_dim", 32))
+            self.fiu = (DisparityFusionUnit(args.max_disp / 4.0, hidden) if self.r7
+                        else FusionIterationUnit(hidden_channels=hidden))
 
         depth_checkpoint = getattr(args, "depth_anything_checkpoint", None)
         self.depth_prior = None
-        if depth_checkpoint:
+        if depth_checkpoint and self.use_gam:
             self.depth_prior = DepthAnythingV2Prior(
                 checkpoint_path=depth_checkpoint,
                 encoder=getattr(args, "depth_anything_encoder", "vitl"),
@@ -78,6 +87,8 @@ class TCAStereo(SpeckleStereo):
         del flow_init  # Kept in the public signature for base-model compatibility.
         if (self.use_gam or self.use_fiu) and calibration is None:
             raise ValueError("TCAStereo requires intrinsics and an external RT")
+        if self.prior_view == "left" and texture_image is None:
+            texture_image = image1
         if self.use_gam and mono_depth is None:
             if texture_image is None:
                 raise ValueError("TCAStereo requires texture_image or cached mono_depth")
@@ -90,7 +101,7 @@ class TCAStereo(SpeckleStereo):
         image1 = (2 * (image1 / 255.0) - 1.0).contiguous()
         image2 = (2 * (image2 / 255.0) - 1.0).contiguous()
         gam_result = None
-        aligned_depth_left = None
+        aligned_prior = None
         aligned_depth_valid = None
 
         with autocast(enabled=self.args.mixed_precision):
@@ -138,13 +149,10 @@ class TCAStereo(SpeckleStereo):
             if self.gam is not None:
                 if mono_depth is None:
                     mono_depth = self.depth_prior(texture_image)
-                gam_result = self.gam(
-                    init_disp,
-                    mono_depth,
-                    calibration,
-                    stereo_image_hw=stereo_image_hw,
-                )
-                aligned_depth_left = gam_result.aligned_depth_left
+                with torch.autocast(device_type=image1.device.type, enabled=False):
+                    gam_result = self.gam(init_disp, mono_depth, calibration, stereo_image_hw=stereo_image_hw)
+                aligned_prior = (gam_result.aligned_disparity_left if self.r7
+                                      else gam_result.aligned_depth_left)
                 aligned_depth_valid = gam_result.valid_left
 
             if not test_mode:
@@ -156,7 +164,7 @@ class TCAStereo(SpeckleStereo):
             net_list = [torch.tanh(x[0]) for x in cnet_list]
             inp_list = [torch.relu(x[1]) for x in cnet_list]
             inp_list = [
-                list(conv(value).split(split_size=conv.out_channels // 4, dim=1))
+                list(conv(value).split(split_size=conv.out_channels // self.context_gates, dim=1))
                 for value, conv in zip(inp_list, self.context_zqr_convs)
             ]
 
@@ -183,42 +191,27 @@ class TCAStereo(SpeckleStereo):
             disp = disp.detach()
             geo_feature = geo_fn(disp, coords)
             with autocast(enabled=self.args.mixed_precision):
-                if self.args.n_gru_layers == 3 and self.args.slow_fast_gru:
-                    net_list = self.update_block(
-                        net_cell,
-                        net_list,
-                        inp_list,
-                        iter16=True,
-                        iter08=False,
-                        iter04=False,
-                        update=False,
-                    )
-                if self.args.n_gru_layers >= 2 and self.args.slow_fast_gru:
-                    net_list = self.update_block(
-                        net_cell,
-                        net_list,
-                        inp_list,
-                        iter16=self.args.n_gru_layers == 3,
-                        iter08=True,
-                        iter04=False,
-                        update=False,
-                    )
-                net_cell, net_list, mask_feat_4, stereo_residual = self.update_block(
-                    net_cell,
-                    net_list,
-                    inp_list,
-                    geo_feature,
-                    disp,
-                    iter16=self.args.n_gru_layers == 3,
-                    iter08=self.args.n_gru_layers >= 2,
-                )
+                levels = self.args.n_gru_layers
+                state = (net_list, inp_list) if self.r7 else (net_cell, net_list, inp_list)
+                if self.args.slow_fast_gru:
+                    if levels == 3:
+                        self.update_block(*state, iter16=True, iter08=False, iter04=False, update=False)
+                    if levels >= 2:
+                        self.update_block(*state, iter16=levels == 3, iter08=True, iter04=False, update=False)
+                update = self.update_block(*state, geo_feature, disp, iter16=levels == 3, iter08=levels >= 2)
+                if self.r7:
+                    net_list, mask_feat_4, stereo_residual = update
+                else:
+                    net_cell, net_list, mask_feat_4, stereo_residual = update
                 if self.fiu is not None:
                     residual, attention = self.fiu(
-                        aligned_depth_left,
+                        aligned_prior,
                         disp,
                         stereo_residual,
                         aligned_depth_valid,
                     )
+                    if self.bypass_gate:
+                        residual, attention = stereo_residual, torch.ones_like(attention)
                     if return_details:
                         fiu_attention.append(attention)
                 else:
@@ -246,6 +239,10 @@ class TCAStereo(SpeckleStereo):
                         "gam_valid_left": gam_result.valid_left,
                         "gam_valid_texture": gam_result.valid_texture,
                         "gam_stereo_depth_texture": gam_result.stereo_depth_texture,
+                        "gam_aligned_disparity": gam_result.aligned_disparity_left,
+                        "gam_fit_valid": gam_result.fit_valid,
+                        "gam_fit_points": gam_result.fit_points,
+                        "gam_consensus": gam_result.consensus,
                         "gam_alpha": gam_result.alpha,
                         "gam_beta": gam_result.beta,
                     }

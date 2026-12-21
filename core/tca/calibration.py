@@ -256,6 +256,7 @@ def load_calibration(
     calibration_path: str,
     rt_path: Optional[str] = None,
     rt_direction: Optional[str] = None,
+    left_view: bool = False,
 ) -> CameraCalibration:
     """Load intrinsics and an optional external RT file.
 
@@ -280,6 +281,8 @@ def load_calibration(
         "rgb.K",
         "cameras.texture.K",
     )
+    if left_view:
+        K_texture_value = K_left_value
     if K_left_value is None or K_texture_value is None:
         raise ValueError("calibration must define K_left and K_texture")
     K_left = np.asarray(K_left_value, dtype=np.float64)
@@ -296,7 +299,9 @@ def load_calibration(
         raise ValueError("stereo baseline must be positive")
 
     rt_metadata: Mapping[str, Any] = mapping
-    if rt_path is not None:
+    if left_view:
+        transform = np.eye(4)
+    elif rt_path is not None:
         rt_file = Path(rt_path).expanduser().resolve()
         if not rt_file.is_file():
             raise FileNotFoundError(rt_file)
@@ -348,7 +353,7 @@ def load_calibration(
         T_left_to_texture=torch.as_tensor(transform, dtype=torch.float32),
         baseline=baseline,
         left_image_size=left_size,
-        texture_image_size=texture_size,
+        texture_image_size=left_size if left_view else texture_size,
         disparity_offset=disparity_offset,
         disparity_sign=disparity_sign,
     )

@@ -1,0 +1,4 @@
+subset,reference,pairs,rejection_pct,sgm_bad3_pct,selective_igev_epe_px,tca_epe_px,selective_igev_b_epe_px,tca_b_epe_px
+retained,D_Proj,3230,,2.3,0.56,0.49,1.28,1.08
+rejected,D_ind,288,,9.1,1.00,0.87,2.25,1.94
+pair_weighted,mixed,3518,8.19,,0.596,0.521,1.359,1.150

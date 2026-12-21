@@ -7,7 +7,7 @@ from torch import nn
 
 from core.extractor import Feature, MultiBasicEncoder
 from core.submodule import BasicConv, BasicConv_IN, Conv2x, Conv2x_IN, FeatureAtt, context_upsample
-from core.update import LSTMMultiUpdateBlock
+from core.update import BasicMultiUpdateBlock, LSTMMultiUpdateBlock
 from nets.MCCV import Mca_Camp
 
 
@@ -84,9 +84,12 @@ class SpeckleStereo(nn.Module):
             raise ValueError("max_disp must be a positive multiple of 16 (signed) or 32 (unsigned)")
         dims = args.hidden_dims
         self.cnet = MultiBasicEncoder(output_dim=[dims, dims], norm_fn="batch", downsample=args.n_downsample)
-        self.update_block = LSTMMultiUpdateBlock(args, hidden_dims=dims)
+        self.r7 = getattr(args, "architecture", "legacy") == "r7"
+        update = BasicMultiUpdateBlock if self.r7 else LSTMMultiUpdateBlock
+        self.update_block = update(args, hidden_dims=dims)
+        self.context_gates = 3 if self.r7 else 4
         self.context_zqr_convs = nn.ModuleList(
-            nn.Conv2d(d, 4 * d, 3, padding=1) for d in list(reversed(dims))[:args.n_gru_layers]
+            nn.Conv2d(d, self.context_gates * d, 3, padding=1) for d in list(reversed(dims))[:args.n_gru_layers]
         )
         self.feature = Feature(pretrained=getattr(args, "pretrained_backbone", True))
         self.stem_2 = _stem(3, 32, 2)

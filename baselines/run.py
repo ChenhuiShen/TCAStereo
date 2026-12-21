@@ -11,7 +11,8 @@ import time
 import numpy as np
 from PIL import Image
 
-from .data import Metrics, load_pair, records, synthetic_pair
+from scripts.run_record import record_run
+from .data import StereoMetrics, load_pair, records, synthetic_pair
 from .models import NETWORKS, deep_predictor, opencv_predictor
 from .weights import DEFAULT_DIR, ROOT, WEIGHTS, verify
 
@@ -45,7 +46,8 @@ def run_one(method, args):
     else:
         predict = opencv_predictor(method, args.min_disp, args.num_disp, args.block_size)
 
-    metrics = Metrics()
+    record_run(target, args, None, {"checkpoint": path} if method in NETWORKS else {})
+    metrics = StereoMetrics()
     seconds = 0.0
     scored = count = 0
     rows = ([8, -8] if args.bidirectional else [8]) if args.synthetic else records(args)
@@ -55,7 +57,7 @@ def run_one(method, args):
                 left, right, gt, valid = synthetic_pair(row)
                 source = {"left": "synthetic", "right": "synthetic", "shift_px": row}
             else:
-                left, right, gt, valid = load_pair(row, args.gt_scale, args.include_zero)
+                left, right, gt, valid = load_pair(row, args.gt_scale, args.include_zero, args.gt_convention)
                 source = {k: str(v.resolve()) for k, v in row.items() if v is not None}
             if index == 0:
                 for _ in range(args.warmup):
@@ -69,7 +71,7 @@ def run_one(method, args):
             finite = np.isfinite(disp)
             if method in NETWORKS and not finite.all():
                 raise ValueError(f"Non-finite network output for {source['left']}")
-            frame = Metrics()
+            frame = StereoMetrics()
             if gt is not None:
                 frame.add(disp, gt, valid)
                 metrics.merge(frame)
@@ -103,6 +105,7 @@ def parse_args(argv=None):
     parser.add_argument("--right", type=Path)
     parser.add_argument("--gt", type=Path, help="Single-pair disparity in NPY, PFM or PNG")
     parser.add_argument("--gt-scale", type=float, default=1, help="Divide stored GT by this value, e.g. 256")
+    parser.add_argument("--gt-convention", choices=("left-right", "right-left"), default="left-right")
     parser.add_argument("--include-zero", action="store_true", help="Treat zero disparity as valid GT")
     parser.add_argument("--output", type=Path, help="New run directory, defaults to out/baselines/<timestamp>")
     parser.add_argument("--warmup", type=int, default=0, help="Untimed repeats of the first pair")

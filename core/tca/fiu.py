@@ -41,14 +41,14 @@ class LBPStyleEncoder(nn.Module):
         normalized = (value - mean) * torch.rsqrt(variance + 1e-5)
         return torch.where(valid, normalized, torch.zeros_like(normalized))
 
-    def forward(self, value: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    def forward(self, value: torch.Tensor, valid: torch.Tensor, normalize: bool = True) -> torch.Tensor:
         if value.ndim != 4 or value.shape[1] != self.input_channels:
             raise ValueError(
                 f"expected [B, {self.input_channels}, H, W], got {tuple(value.shape)}"
             )
         if valid.shape[1] == 1 and value.shape[1] > 1:
             valid = valid.expand(-1, value.shape[1], -1, -1)
-        normalized = self._normalize(value, valid)
+        normalized = self._normalize(value, valid) if normalize else torch.where(valid, value, 0.0)
         batch, channels, height, width = normalized.shape
         patches = F.unfold(normalized, kernel_size=3, padding=1).reshape(
             batch, channels, 9, height, width
@@ -109,3 +109,27 @@ class FusionIterationUnit(nn.Module):
             valid_prior, predicted_attention, torch.ones_like(predicted_attention)
         )
         return stereo_residual * attention, attention
+
+
+class DisparityFusionUnit(nn.Module):
+    """Eqs. 6-9. Encode aligned and iterative disparity with one shared encoder."""
+
+    def __init__(self, bound: float, hidden_channels: int = 32):
+        super().__init__()
+        self.bound = float(bound)
+        self.encoder = LBPStyleEncoder(1, hidden_channels)
+        self.attention = nn.Sequential(
+            nn.Conv2d(2 * hidden_channels, hidden_channels, 3, padding=1),
+            nn.GELU(),
+            nn.Conv2d(hidden_channels, 1, 3, padding=1),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, aligned_disp, disparity, stereo_residual, valid_prior):
+        if aligned_disp is None:
+            return stereo_residual, torch.ones_like(stereo_residual)
+        prior = self.encoder(aligned_disp / self.bound, valid_prior, normalize=False)
+        stereo = self.encoder(disparity / self.bound, torch.isfinite(disparity), normalize=False)
+        weight = self.attention(torch.cat((prior, stereo), dim=1))
+        gate = torch.where(valid_prior, weight, torch.ones_like(weight))
+        return stereo_residual * gate, gate

@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 PATHS = ("left", "right", "texture", "disparity", "mask", "mono_depth", "calibration", "rt")
-COUNTS = {"train": {"scenes": 175, "pairs": 26048}, "val": {"scenes": 21, "pairs": 3230}}
+COUNTS = {"train": {"scenes": 175, "pairs": 22818}, "val": {"scenes": 21, "pairs": 3230}}
 
 
 def assign(rows, val_scenes=None, seed=17):
@@ -20,8 +20,10 @@ def assign(rows, val_scenes=None, seed=17):
         if not isinstance(scene, str) or not scene.strip() or scene != scene.strip():
             raise ValueError("Every row needs a nonempty, stable scene_id string")
         label = row.get("split")
+        if label == "test":
+            label = "val"  # Internal compatibility alias for held-out evaluation.
         if val_scenes is None and label not in ("train", "val"):
-            raise ValueError("Supply split=train/val on every row or request a new split with --val-scenes")
+            raise ValueError("Supply split=train/test or train/val on every row or request a new split with --val-scenes")
         if val_scenes is not None and label is not None:
             raise ValueError("Refusing to replace existing split labels")
         if scene in scenes and label != scenes[scene]:
@@ -82,6 +84,15 @@ def export(index, output, val_scenes=None, seed=17, paper_counts=False):
                    seed=seed if val_scenes is not None else None, counts=counts,
                    scenes={k: dict(split=assignments[k], pairs=frequency[k]) for k in sorted(assignments)},
                    index_sha256=sha256(index.read_bytes()).hexdigest())
+    summary["retained_pairs"] = len(rows)
+    summary["patterns"] = {}
+    for part, group in groups.items():
+        frequencies = Counter(str(r["pattern_id"]) for r in group if r.get("pattern_id") is not None)
+        summary["patterns"][part] = {
+            key: {"pairs": n, "scenes": sorted({r["scene_id"] for r in group
+                                             if r.get("pattern_id") is not None and str(r["pattern_id"]) == key})}
+            for key, n in sorted(frequencies.items())
+        }
     output.mkdir(parents=True, exist_ok=False)
     for part, group in groups.items():
         with (output / f"{part}.jsonl").open("w", encoding="utf-8") as stream:

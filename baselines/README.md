@@ -7,7 +7,7 @@
 在仓库根目录执行。推荐使用 64 位 Python 3.12，脚本接受 Python 3.9–3.12。首次安装深度模型需要 Git 和网络。若从 GitHub 下载的是源代码压缩包，请通过 Git 克隆仓库以保留子模块信息。
 
 ```powershell
-git clone -b feature/stereo-baselines https://github.com/ChenhuiShen/TCAStereo.git
+git clone -b main https://github.com/ChenhuiShen/TCAStereo.git
 cd TCAStereo
 python scripts/setup_baselines.py --backend cpu
 ```
@@ -34,16 +34,16 @@ python -m baselines.run --synthetic --methods bm sgbm raft igev mocha --bidirect
 python -m baselines.run --manifest data/splits/val.jsonl --methods bm sgbm raft igev mocha --bidirectional --max-disp 192 --iters 32 --output out/signed
 ```
 
-BM 和 SGBM 使用从 −D 开始的 2D 个视差候选。IGEV 和 MoCha 在 1/4 尺度构建正负代价体，修改视差期望和查找原点。RAFT 将左图向右平移 D 像素，推理后裁回左图并减去 D。原始权重没有在 SPECK3D 上重新训练。带符号模式无需再指定 `--min-disp` 或 `--num-disp`。详见[复现协议和评测命令](../REPRODUCIBILITY.md#signed-disparity)。
+BM 和 SGBM 使用从 −D 开始的 2D 个视差候选。IGEV 和 MoCha 在 1/4 尺度构建正负代价体，修改视差期望和查找原点。RAFT 将左图向右平移 D 像素，推理后裁回左图并减去 D。默认使用各算法的 Scene Flow 预训练权重。带符号模式无需再指定 `--min-disp` 或 `--num-disp`。详见[复现协议和评测命令](../REPRODUCIBILITY.md#signed-disparity)。
 
-没有自己的数据时可以运行带真值的合成测试。第一条适用于最小 OpenCV 环境，第二条需要完整环境。
+快速验证可运行带真值的合成测试。第一条适用于最小 OpenCV 环境，第二条需要完整环境。
 
 ```powershell
 python -m baselines.run --synthetic --methods bm sgbm --num-disp 32
 python -m baselines.run --synthetic --methods bm sgbm raft igev mocha --num-disp 32 --iters 3
 ```
 
-[示例清单](../configs/baselines.example.jsonl) 使用 IGEV 子模块中的 Motorcycle、PlaytableP 两组图。下面的命令限制推理宽度和迭代数，适合 CPU 快速验证。清单没有真值，因此只输出预测和耗时。
+[示例清单](../configs/baselines.example.jsonl) 使用 IGEV 子模块中的 Motorcycle、PlaytableP 两组图。下面的命令限制推理宽度和迭代数，适合 CPU 快速验证。这组清单用于检查预测和耗时。
 
 ```powershell
 python -m baselines.run --manifest configs/baselines.example.jsonl --methods bm sgbm raft igev mocha --max-width 224 --num-disp 64 --iters 3
@@ -81,6 +81,7 @@ python -m baselines.run --manifest data/test.jsonl --methods bm sgbm raft igev m
 
 - CPU 环境省略 `--device cuda:0`。不同深度算法依次在独立进程中运行，避免同名 `core` 等包冲突。
 - 所有视差采用左图坐标，单位为像素，`d = x_left - x_right`。脚本对 RAFT 的水平光流取负，对 OpenCV 原始输出除以 16。`disparity` 需要同尺寸、单通道的像素视差真值，支持 PFM、NPY、PNG。米制深度需要先根据标定转换为视差。
+- 对于 R7 中投影参考 `x_right - x_left`，使用 `--gt-convention right-left`，仅在读取时转换一次。SPECK3D 深度网络双向范围设为 `--bidirectional --max-disp 512`。BM 和 SGBM 要求宽度大于两倍搜索上界加窗口宽度，640 像素示例可用 `--max-disp 192` 单独运行。
 - 整批真值统一除以 `--gt-scale`，默认 1。若 PNG 存的是像素视差乘 256，使用 `--gt-scale 256`。默认过滤非有限值和零值，保留负值。`--include-zero` 可保留零值。若提供 `mask`，仅统计其中有限且大于 0 的位置。
 - BM/SGBM 默认 `--min-disp 0 --num-disp 128 --block-size 9`。搜索宽度需为 16 的倍数，窗口边长为 5 到 255 的奇数。未启用 `--bidirectional` 时，IGEV 和 MoCha 的代价体从零视差开始，范围由 `--max-disp 192` 指定，取 32 的正整数倍。请先确认数据的视差方向适用于这些预训练模型。
 - 默认按原图尺寸推理。`--max-width` 可等比缩小大图，搜索范围按缩小后的像素设置。输出用最近邻恢复原图尺寸，并按原宽度与推理宽度之比换算视差。真值始终保持原始分辨率。正式横向比较时请统一推理分辨率并记录参数。
@@ -99,6 +100,8 @@ python -m baselines.run --manifest data/test.jsonl --methods bm sgbm raft igev m
 | `<方法>/summary.json` | 该方法的汇总数据 |
 
 精度按整批有效真值像素汇总。`coverage_pct` 为其中预测有效的比例，`epe_px` 为预测有效处的平均绝对误差。`bad1_pct`、`bad2_pct`、`bad3_pct` 的分母是全部有效真值像素，预测无效或绝对误差严格大于对应阈值均计为错误。没有真值的帧只计入帧数和耗时。`mean_ms` 包含图像预处理、推理、设备传输和尺寸恢复，排除读写文件、模型加载及首对图上的 `--warmup` 次预热。
+
+`b_epe_px` 按 R7 表 6 计算。对有效参考视差检查水平和垂直相邻像素，差值绝对值严格大于 3 px 时取两端点的并集。`boundary_pixels`、`boundary_error_sum_px` 和 `boundary_coverage_pct` 分别记录边界像素数、绝对误差和与覆盖率。详见[多种子评测](../REPRODUCIBILITY.md#scoring-and-run-records)。
 
 ## 5. 权重与离线检查
 

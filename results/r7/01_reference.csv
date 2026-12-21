@@ -1,0 +1,7 @@
+protocol,region,mae_px,rmse_px,p95_px
+joint_perturbation,Non-boundary,0.21,0.28,0.56
+joint_perturbation,Boundary,0.36,0.45,0.88
+joint_perturbation,Overall,0.22,0.30,0.60
+independent_reconstruction,Non-boundary,0.29,0.39,0.76
+independent_reconstruction,Boundary,0.51,0.65,1.26
+independent_reconstruction,Overall,0.31,0.42,0.83

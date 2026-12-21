@@ -58,23 +58,49 @@ def records(args):
         yield {"left": args.left, "right": args.right, "disparity": args.gt}
 
 
-def load_pair(row, gt_scale, include_zero):
+def reference_map(path, mask_path=None, gt_scale=1.0, include_zero=False, gt_convention="left-right"):
+    """Convert GT once to the left-minus-right pixel grid used by the networks."""
+    if gt_convention not in ("left-right", "right-left"):
+        raise ValueError("gt_convention must be left-right or right-left")
+    if not np.isfinite(gt_scale) or gt_scale <= 0:
+        raise ValueError("gt-scale must be finite and positive")
+    gt = read_map(path) / gt_scale
+    if gt_convention == "right-left":
+        gt = -gt
+    valid = np.isfinite(gt)
+    if not include_zero:
+        valid &= gt != 0
+    if mask_path is not None:
+        mask = read_map(mask_path)
+        if mask.shape != gt.shape:
+            raise ValueError(f"Mask and GT shapes differ for {path}")
+        valid &= np.isfinite(mask) & (mask > 0)
+    return gt, valid
+
+
+def boundary_mask(gt, valid):
+    """Mark both endpoints once for each finite, valid 4-neighbor jump > 3 px."""
+    if gt.ndim != 2 or gt.shape != valid.shape:
+        raise ValueError("Expected a reference disparity and mask on the same H x W grid")
+    keep = np.isfinite(gt) & valid.astype(bool)
+    boundary = np.zeros_like(keep)
+    for a, b in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1, :], np.s_[1:, :])):
+        with np.errstate(invalid="ignore"):
+            edges = keep[a] & keep[b] & (np.abs(gt[a] - gt[b]) > 3.0)
+        boundary[a] |= edges
+        boundary[b] |= edges
+    return boundary
+
+
+def load_pair(row, gt_scale, include_zero, gt_convention="left-right"):
     left, right = (read_rgb(row[k]) for k in ("left", "right"))
     if left.shape != right.shape:
         raise ValueError(f"Left and right shapes differ for {row['left']}")
     gt = valid = None
     if row.get("disparity"):
-        gt = read_map(row["disparity"]) / gt_scale
+        gt, valid = reference_map(row["disparity"], row.get("mask"), gt_scale, include_zero, gt_convention)
         if gt.shape != left.shape[:2]:
             raise ValueError(f"GT and input shapes differ for {row['left']}")
-        valid = np.isfinite(gt)
-        if not include_zero:
-            valid &= gt != 0
-        if row.get("mask"):
-            mask = read_map(row["mask"])
-            if mask.shape != gt.shape:
-                raise ValueError(f"Mask and GT shapes differ for {row['left']}")
-            valid &= np.isfinite(mask) & (mask > 0)
         if not valid.any():
             raise ValueError(f"No valid GT pixels for {row['left']}")
     return left, right, gt, valid
@@ -130,3 +156,44 @@ class Metrics:
             **{f"bad{i+1}_pct": 100 * n / self.pixels if self.pixels else None
                for i, n in enumerate(self.bad)},
         }
+
+
+@dataclass
+class StereoMetrics:
+    """Pool error sums and counts independently on the full and boundary domains."""
+
+    overall: Metrics = field(default_factory=Metrics)
+    boundary: Metrics = field(default_factory=Metrics)
+    empty_boundary_frames: int = 0
+
+    def add(self, prediction, gt, valid, boundary=None):
+        valid = valid.astype(bool) & np.isfinite(gt)
+        if boundary is None:
+            boundary = boundary_mask(gt, valid)
+        elif boundary.shape != gt.shape:
+            raise ValueError("Boundary mask must share the reference grid")
+        boundary = boundary & valid
+        self.overall.add(prediction, gt, valid)
+        self.boundary.add(prediction, gt, boundary)
+        self.empty_boundary_frames += int(not boundary.any())
+
+    def merge(self, other):
+        self.overall.merge(other.overall)
+        self.boundary.merge(other.boundary)
+        self.empty_boundary_frames += other.empty_boundary_frames
+
+    def summary(self):
+        all_pixels, edge = self.overall, self.boundary
+        return dict(
+            **all_pixels.summary(),
+            error_sum_px=all_pixels.error_sum,
+            finite_predictions=all_pixels.matched,
+            invalid_predictions=all_pixels.pixels - all_pixels.matched,
+            boundary_pixels=edge.pixels,
+            boundary_finite_predictions=edge.matched,
+            boundary_invalid_predictions=edge.pixels - edge.matched,
+            boundary_error_sum_px=edge.error_sum,
+            boundary_coverage_pct=edge.summary()["coverage_pct"],
+            b_epe_px=edge.summary()["epe_px"],
+            empty_boundary_frames=self.empty_boundary_frames,
+        )

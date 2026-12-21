@@ -1,5 +1,9 @@
 # TCAStereo
 
+*Depth Estimation with Monocular Prior for Tri-Camera Active Stereo Matching*
+
+[Paper tables and scene statistics](results/r7/README.md) · [Reproduction guide](REPRODUCIBILITY.md) · [三目推理](INFERENCE.md) · [双目对比测试](baselines/README.md)
+
 ## Reproduction resources
 
 **[SPECK3D dataset.rar on Baidu Netdisk](https://pan.baidu.com/s/1w0DNfxQ6qwRQoeb6KXa3zg?pwd=he2j)** · Extraction code **`he2j`**
@@ -8,21 +12,36 @@
 | --- | --- |
 | Code and environments | [Reproduction guide](REPRODUCIBILITY.md) · [Training](train_tca.py) · [Inference](infer_tca.py) · [Setup](scripts/setup_tca.py) |
 | Pretrained weights | [Stereo downloads and checksums](baselines/weights.py) · [Depth Anything V2](scripts/setup_tca.py) · [Synthetic fusion demo](weights/tca_synthetic_demo.pth) |
+| R7 results | [Tables 1–12 and Figure 12](results/r7/README.md) · [Experiment settings](results/r7/protocol.json) · [Bootstrap and control contrasts](results/r7/summary.json) |
+| Capture geometry | [Camera parameters, external RT and native reference statistics](configs/capture/README.md) · [Conversion](scripts/convert_capture.py) |
 | Data and calibration | [Index format](configs/speck3d.index.example.jsonl) · [Intrinsics template](configs/calibration.example.json) · [External RT template](configs/rt_left_to_texture.example.json) |
-| Scene partition | [Split and validate manifests](scripts/split_speck3d.py) · [Reported counts and fallback protocol](REPRODUCIBILITY.md#scene-split) |
+| Scene partition | [Split and validate manifests](scripts/split_speck3d.py) · [Scene and pair counts](REPRODUCIBILITY.md#scene-split) |
 | Signed stereo | [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
 | Evaluation | [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
 
-The paper reports 175 training scenes (26,048 pairs) and 21 validation scenes (3,230 pairs). This Git tree provides a runnable synthetic example, calibration templates and scene-level validation tools. The original scene IDs, measured rig parameters and final SPECK3D checkpoints are unverified here. See [release scope](REPRODUCIBILITY.md#release-scope) before comparing against Table 3.
+SPECK3D comprises **26,048 retained stereo pairs** across 196 scenes. The training set contains 22,818 pairs from 175 scenes. The held-out test set contains 3,230 pairs from 21 scenes.
+
+Run the following from the repository root with NumPy installed to recompute the [21 paired scene differences](results/r7/07_scene_deltas.csv) summary, 10,000-draw intervals, screening totals and camera controls.
+
+```powershell
+python -m scripts.verify_r7
+```
+
+| R7 SPECK3D | EPE (px) | B-EPE (px) |
+| --- | ---: | ---: |
+| Selective-IGEV, Table 6 | 0.56 ± 0.00 | 1.28 ± 0.03 |
+| TCAStereo, Table 6 | 0.49 ± 0.01 | 1.08 ± 0.03 |
+| Equal-weight paired difference, Table 7 | −0.0700 | −0.2000 |
+| 95% paired scene interval | [−0.0926, −0.0481] | [−0.2601, −0.1401] |
 
 ## Architecture
 
-Complete tri-camera data flow:
+Select `--architecture r7` for the three-level ConvGRU reference implementation. The synthetic demonstration uses `--architecture legacy` for its LSTM checkpoint.
 
 * The third RGB/texture camera is geometrically related to the left infrared camera through an external rigid transformation (RT).
 * GEM enhances geometric structures at four scales—1/4, 1/8, 1/16, and 1/32—using Gaussian high-pass filtering, FFT, and four learnable complex-valued frequency-domain kernels.
-* GAM converts the initial stereo disparity into metric depth, projects it into the texture camera, and uses RANSAC to estimate the global scale `alpha` and bias `beta` of the relative depth predicted by Depth Anything V2. The aligned depth is then reprojected into the left-camera coordinate system.
-* During each recurrent update, FIU generates spatial attention from the aligned monocular depth and uses it to gate the original stereo residual disparity.
+* R7 GAM projects stereo depth into the texture camera, fits the reciprocal inverse-depth cue to axial depth with RANSAC and returns disparity and support on the left grid. The `--prior-view left` branch aligns the native left image directly.
+* R7 FIU uses a shared encoder on the aligned and recurrent disparities. Its sigmoid gate attenuates each signed stereo update on the projected support.
 * Depth Anything V2 uses the official implementation with frozen weights and supports either online inference or offline monocular-depth caching.
 
 ## Project Structure
@@ -60,7 +79,7 @@ It is recommended to create a CUDA-enabled PyTorch environment before installing
 pip install -r requirements.txt
 ```
 
-The official Depth Anything V2 source code is included in this project, but the pretrained model weights are not provided. Download the ViT-L checkpoint used in the paper.
+The official Depth Anything V2 source is included. Install the frozen ViT-L weights with `python scripts/setup_tca.py --backend cu128 --encoder vitl` for the CUDA example.
 
 The ViT-S weights are licensed under Apache-2.0, whereas the ViT-B and ViT-L weights are licensed under CC-BY-NC-4.0. Before industrial or commercial deployment, verify the applicable terms in the official licenses.
 
@@ -72,7 +91,7 @@ The following transformation convention is used internally:
 X_texture = T_left_to_texture * X_left
 ```
 
-Copy and modify the following example files:
+See the [calibrated example and frame counts](configs/capture/README.md). For another rig, adapt these templates.
 
 * `configs/calibration.example.json`: intrinsics of the left and texture cameras, stereo baseline, and calibration image resolution;
 * `configs/rt_left_to_texture.example.json`: external RT for the third camera.
@@ -85,12 +104,13 @@ If your transformation matrix maps the texture camera to the left camera, specif
 
 The loader will automatically invert the transformation. The RT loader supports JSON, YAML, NPY, NPZ, and 3×4 or 4×4 TXT files. JSON and YAML files may specify `translation_unit` as `m`, `cm`, or `mm`. All values are converted to meters internally.
 
-`disparity_offset` denotes the full-resolution disparity offset corresponding to the plane at infinity. For a negative-disparity convention, set `disparity_sign: -1`. Both parameters must be consistent with the current stereo rectification and disparity definition.
+For the standard positive baseline use `disparity_sign=1` with `disparity_offset=cx_left-cx_right`. The network stores `x_left-x_right`. Convert R7 projected labels at the data loader with `--gt-convention right-left`. See [coordinate conventions](REPRODUCIBILITY.md#calibration-and-coordinates).
 
 ## 3. Inference
 
 ```powershell
 python infer_tca.py `
+  --architecture r7 --shining --max-disp 512 `
   --left "data/test/left/*.png" `
   --right "data/test/right/*.png" `
   --texture "data/test/rgb/*.png" `
@@ -113,7 +133,7 @@ If the monocular prior has already been generated offline, use `--mono-depth "ca
 
 ## 4. Training
 
-The training manifest uses the JSONL format, with one synchronized sample per line. See `configs/train_manifest.example.jsonl`:
+For projected labels with a validity mask covering valid zeros, add `--include-zero` to the training and scoring commands. The training manifest uses the JSONL format, with one synchronized sample per line. See `configs/train_manifest.example.jsonl`:
 
 ```json
 {"left":"left.png","right":"right.png","texture":"rgb.png","disparity":"disp.pfm","calibration":"calibration.json","rt":"rt.json"}
@@ -123,6 +143,8 @@ The `calibration` and `rt` files can be specified individually for each sample o
 
 ```powershell
 python train_tca.py `
+  --architecture r7 --loss-protocol r7 --shining --max-disp 512 `
+  --gt-convention right-left --seed 0 `
   --manifest datasets/speck3d/train.jsonl `
   --depth-anything-checkpoint checkpoints/depth_anything_v2/depth_anything_v2_vitl.pth `
   --restore-checkpoint checkpoints/stereo_pretrain.pth `
@@ -133,7 +155,7 @@ python train_tca.py `
   --mixed-precision
 ```
 
-The training script uses AdamW with `beta=(0.9, 0.999)` and a weight decay of `1e-4`, together with polynomial learning-rate decay, initial smooth-L1 supervision, and iterative L1 supervision. Depth Anything V2 remains frozen throughout training.
+The training script uses AdamW with `beta=(0.9, 0.999)` and a weight decay of `1e-4`, together with polynomial learning-rate decay, final smooth-L1 supervision, and iterative L1 supervision. Depth Anything V2 remains frozen throughout training.
 
 Supply a compatible full stereo checkpoint at the example path for initialization. It must contain the frozen feature extractor. GEM and FIU require training or fine-tuning with tri-camera data. Inference checks every enabled stereo and fusion module. The frozen depth prior is supplied separately.
 
@@ -164,4 +186,4 @@ On Linux, use `./.venv-baselines/bin/python` for the second command. For BM and 
 * The RT should be obtained through joint calibration between the left infrared camera and the texture camera. The intrinsics must correspond to the currently rectified left camera.
 * The stereo `baseline`, RT translation, and ground-truth depth must use consistent units. The example configuration accepts translations in millimeters, which are converted to meters at runtime.
 * GAM relies on the initial stereo depth to establish correspondences for RANSAC. When severe reflections, extensive occlusions, or large calibration errors are present, inspect the projection coverage and `alpha/beta` values recorded in the output JSON file.
-* The performance reported in the paper depends on training with SPECK3D/SceneFlow and using the corresponding paper checkpoint. Implementing only the network structure does not automatically reproduce the reported accuracy.
+* The [R7 evaluation guide](REPRODUCIBILITY.md#training-and-evaluation) describes how to associate predictions with the training seed, configuration, checkpoint and common scoring masks.

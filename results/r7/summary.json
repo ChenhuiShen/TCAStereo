@@ -1,0 +1,110 @@
+{
+  "table_rows": 116,
+  "retained_pairs": 26048,
+  "mixed_reference_pair_weighted": {
+    "selective_igev_epe_px": 0.59602047,
+    "selective_igev_b_epe_px": 1.35940875,
+    "tca_epe_px": 0.52110858,
+    "tca_b_epe_px": 1.15040364
+  },
+  "scene_bootstrap": {
+    "scenes": 21,
+    "seed": 2026,
+    "draws": 10000,
+    "lower_on_both": 18,
+    "epe_px": {
+      "mean": -0.07,
+      "lower": 19,
+      "ci95": [
+        -0.0926191667,
+        -0.0481
+      ]
+    },
+    "b_epe_px": {
+      "mean": -0.2,
+      "lower": 20,
+      "ci95": [
+        -0.2601152381,
+        -0.1401016667
+      ]
+    }
+  },
+  "contrast_fields": [
+    "epe_px",
+    "b_epe_px"
+  ],
+  "controls": {
+    "b_ViT-S": {
+      "E-D": [
+        -0.03,
+        -0.1
+      ],
+      "C-B": [
+        -0.02,
+        -0.08
+      ],
+      "H-E": [
+        0.09,
+        0.26
+      ],
+      "interaction": [
+        -0.01,
+        -0.02
+      ]
+    },
+    "b_ViT-L": {
+      "E-D": [
+        -0.04,
+        -0.13
+      ],
+      "C-B": [
+        -0.03,
+        -0.09
+      ],
+      "H-E": [
+        0.14,
+        0.39
+      ],
+      "interaction": [
+        -0.01,
+        -0.04
+      ]
+    },
+    "c_ViT-S": {
+      "E-G": [
+        0.0,
+        -0.02
+      ],
+      "C-F": [
+        -0.01,
+        -0.02
+      ],
+      "G-D": [
+        -0.03,
+        -0.08
+      ],
+      "interaction": [
+        0.01,
+        0.0
+      ]
+    },
+    "c_ViT-L": {
+      "E-G": [
+        -0.01,
+        -0.02
+      ],
+      "C-F": [
+        -0.01,
+        -0.01
+      ],
+      "G-D": [
+        -0.03,
+        -0.11
+      ],
+      "interaction": [
+        0.0,
+        -0.01
+      ]
+    }
+  }
+}

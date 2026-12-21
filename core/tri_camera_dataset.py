@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from core.tca.calibration import load_calibration
-from core.utils.frame_utils import readPFM
+from baselines.data import read_map, reference_map
 
 
 def _load_rgb(path: Path) -> np.ndarray:
@@ -23,22 +23,6 @@ def _load_rgb(path: Path) -> np.ndarray:
     if image.ndim == 2:
         image = np.repeat(image[..., None], 3, axis=-1)
     return image[..., :3].astype(np.uint8)
-
-
-def _load_disparity(path: Path) -> np.ndarray:
-    suffix = path.suffix.lower()
-    if suffix == ".npy":
-        disparity = np.load(path, allow_pickle=False)
-    elif suffix == ".pfm":
-        disparity = readPFM(str(path))
-    else:
-        disparity = np.asarray(Image.open(path), dtype=np.float32)
-    if isinstance(disparity, tuple):
-        disparity = disparity[0]
-    disparity = np.asarray(disparity, dtype=np.float32)
-    if disparity.ndim == 3:
-        disparity = disparity[..., 0]
-    return disparity
 
 
 def _resolve(base: Path, value: Optional[str]) -> Optional[Path]:
@@ -49,8 +33,8 @@ def _resolve(base: Path, value: Optional[str]) -> Optional[Path]:
 
 
 @lru_cache(maxsize=64)
-def _cached_calibration(path: str, rt_path: Optional[str], direction: Optional[str]):
-    return load_calibration(path, rt_path=rt_path, rt_direction=direction)
+def _cached_calibration(path: str, rt_path: Optional[str], direction: Optional[str], left_view: bool):
+    return load_calibration(path, rt_path=rt_path, rt_direction=direction, left_view=left_view)
 
 
 class TriCameraDataset(Dataset):
@@ -70,6 +54,10 @@ class TriCameraDataset(Dataset):
         crop_size: Optional[Sequence[int]] = None,
         texture_size: Optional[Sequence[int]] = None,
         random_crop: bool = True,
+        include_zero: bool = False,
+        gt_convention: str = "left-right",
+        gt_scale: float = 1.0,
+        prior_view: str = "texture",
     ) -> None:
         super().__init__()
         self.manifest_path = Path(manifest_path).expanduser().resolve()
@@ -84,6 +72,12 @@ class TriCameraDataset(Dataset):
             None if texture_size is None else (int(texture_size[0]), int(texture_size[1]))
         )
         self.random_crop = random_crop
+        self.include_zero = include_zero
+        self.gt_convention = gt_convention
+        self.gt_scale = gt_scale
+        self.left_view = prior_view == "left"
+        if self.left_view and self.texture_size:
+            raise ValueError("Left-view priors use the stereo grid")
         if self.crop_size is not None and any(value <= 0 for value in self.crop_size):
             raise ValueError("crop_size [height, width] must be positive")
         if self.texture_size is not None and any(value <= 0 for value in self.texture_size):
@@ -95,6 +89,8 @@ class TriCameraDataset(Dataset):
                 if not line.strip():
                     continue
                 sample = json.loads(line)
+                if self.left_view:
+                    sample["texture"] = sample["left"]
                 missing = {"left", "right", "texture", "disparity"} - set(sample)
                 if missing:
                     raise ValueError(
@@ -127,16 +123,13 @@ class TriCameraDataset(Dataset):
         paths = self._sample_paths(sample)
         left = _load_rgb(paths["left"])
         right = _load_rgb(paths["right"])
-        texture = _load_rgb(paths["texture"])
-        disparity = _load_disparity(paths["disparity"])
-        if left.shape[:2] != right.shape[:2] or left.shape[:2] != disparity.shape[:2]:
+        texture = left if self.left_view else _load_rgb(paths["texture"])
+        disparity, valid = reference_map(
+            paths["disparity"], _resolve(self.base, sample.get("mask")),
+            self.gt_scale, self.include_zero, self.gt_convention,
+        )
+        if left.shape[:2] != right.shape[:2] or left.shape[:2] != disparity.shape:
             raise ValueError(f"left/right/disparity shapes differ for sample {index}")
-        valid = np.isfinite(disparity) & (disparity != 0)
-        if sample.get("mask"):
-            mask = _load_disparity(_resolve(self.base, sample["mask"]))
-            if mask.shape != disparity.shape:
-                raise ValueError(f"mask and disparity shapes differ for sample {index}")
-            valid &= np.isfinite(mask) & (mask > 0)
 
         full_height, full_width = left.shape[:2]
         crop_y = crop_x = 0
@@ -159,6 +152,8 @@ class TriCameraDataset(Dataset):
             ]
             valid = valid[crop_y : crop_y + crop_height, crop_x : crop_x + crop_width]
 
+        if self.left_view:
+            texture = left
         texture_height, texture_width = texture.shape[:2]
         target_texture_hw = self.texture_size or (texture_height, texture_width)
         if target_texture_hw != (texture_height, texture_width):
@@ -172,7 +167,7 @@ class TriCameraDataset(Dataset):
         calibration = _cached_calibration(
             str(paths["calibration"]),
             None if paths["rt"] is None else str(paths["rt"]),
-            direction,
+            direction, self.left_view,
         )
         runtime = calibration.runtime_dict(
             left_image_size=(full_width, full_height),
@@ -193,7 +188,11 @@ class TriCameraDataset(Dataset):
             "paths": {key: str(value) for key, value in paths.items() if value is not None},
         }
         if paths["mono_depth"] is not None:
-            mono = _load_disparity(paths["mono_depth"])
+            mono = read_map(paths["mono_depth"]).copy()
+            if self.left_view:
+                if mono.shape != (full_height, full_width):
+                    raise ValueError("Left-view cache must match the full left image")
+                mono = mono[crop_y:crop_y + left.shape[0], crop_x:crop_x + left.shape[1]].copy()
             mono_tensor = torch.from_numpy(mono).unsqueeze(0).unsqueeze(0).float()
             if mono.shape != target_texture_hw:
                 mono_tensor = F.interpolate(

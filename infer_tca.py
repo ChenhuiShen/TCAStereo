@@ -19,6 +19,7 @@ from core.TCAStereo import TCAStereo
 from core.tca.calibration import load_calibration
 from core.utils.frame_utils import readPFM, writePFM
 from core.utils.utils import InputPadder
+from scripts.run_record import record_run
 
 
 def expand_images(pattern: Optional[str]) -> List[str]:
@@ -65,7 +66,12 @@ def collect_samples(args):
         row["calibration"] = row.get("calibration") or args.calibration
         row["rt"] = row.get("rt") or args.rt
         row["rt_direction"] = args.rt_direction or row.get("rt_direction")
-        required = ["left", "right", "calibration", "rt"]
+        required = ["left", "right", "calibration"]
+        if args.prior_view == "left":
+            row["texture"] = row.get("left")
+            row.pop("rt", None)
+        else:
+            required.append("rt")
         if args.use_gam and not row.get("mono_depth"):
             required.append("texture")
             if not args.depth_anything_checkpoint:
@@ -110,6 +116,10 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> bool:
         from core.tca.demo_weights import load_fusion
         load_fusion(model, checkpoint)
         return True
+    training_args = checkpoint.get("args") or {}
+    model.training_record = dict(step=checkpoint.get("step"), seed=training_args.get("seed"),
+                                 architecture=training_args.get("architecture"),
+                                 git=checkpoint.get("git"))
     state = checkpoint.get("model", checkpoint.get("state_dict", checkpoint))
     state = {key.removeprefix("module."): value for key, value in state.items()}
     # A frozen prior can be supplied independently or replaced with cached predictions.
@@ -161,6 +171,11 @@ def run(args: argparse.Namespace) -> None:
     if args.valid_iters < 1:
         raise ValueError("--valid-iters must be positive")
     rows = collect_samples(args)
+    if args.rgb_factor != 1 and (args.prior_view != "texture" or not args.use_gam
+                                 or any(row.get("mono_depth") for row in rows)):
+        raise ValueError("RGB attenuation requires the online texture prior")
+    if not 0 <= args.rgb_factor <= 1:
+        raise ValueError("Use a brightness factor from 0 to 1")
     if not Path(args.checkpoint).is_file():
         raise FileNotFoundError(f"Missing trained TCAStereo checkpoint: {args.checkpoint}")
     if not args.use_gam or all(row.get("mono_depth") for row in rows):
@@ -182,13 +197,16 @@ def run(args: argparse.Namespace) -> None:
 def run_samples(args, model, rows, device):
     output = Path(args.output_directory)
     output.mkdir(parents=True, exist_ok=True)
+    record_run(output, args, model, {"checkpoint": args.checkpoint, "prior": args.depth_anything_checkpoint},
+               getattr(model, "training_record", None))
     elapsed = []
     for index, row in enumerate(rows):
         left, right = (load_image(row[k], device) for k in ("left", "right"))
         if left.shape != right.shape:
             raise ValueError(f"Left/right dimensions differ at sample {index}")
         h, w = left.shape[-2:]
-        calibration = load_calibration(row["calibration"], row["rt"], row["rt_direction"])
+        calibration = load_calibration(row["calibration"], row.get("rt"), row["rt_direction"],
+                                       left_view=args.prior_view == "left")
         mono_depth = texture = None
         if args.use_gam and row.get("mono_depth"):
             mono_depth = load_mono_depth(row["mono_depth"], device)
@@ -199,12 +217,16 @@ def run_samples(args, model, rows, device):
                     mono_depth = F.interpolate(mono_depth, size=target, mode="bilinear", align_corners=False)
             texture_hw = mono_depth.shape[-2:]
         elif args.use_gam:
-            texture = load_image(row["texture"], device)
+            texture = left if args.prior_view == "left" else load_image(row["texture"], device) * args.rgb_factor
             texture_hw = texture.shape[-2:]
         else:
             texture_hw = (h, w)
         padder = InputPadder(left.shape, divis_by=32)
         left, right = padder.pad(left, right)
+        if args.prior_view == "left" and args.use_gam and mono_depth is not None:
+            if texture_hw != (h, w):
+                raise ValueError("Left-view prior must match the stereo grid")
+            mono_depth = F.pad(mono_depth, padder._pad, mode="replicate")
         runtime = calibration.runtime_dict(
             left_image_size=(w, h), texture_image_size=tuple(reversed(texture_hw)),
             left_padding=tuple(padder._pad), device=device,
@@ -212,6 +234,8 @@ def run_samples(args, model, rows, device):
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         start = time.perf_counter()
+        if args.prior_view == "left" and args.use_gam and mono_depth is None:
+            mono_depth = F.pad(model.depth_prior(texture), padder._pad, mode="replicate")
         result = model(left, right, texture_image=texture, mono_depth=mono_depth,
                        calibration=runtime, iters=args.valid_iters, test_mode=True, return_details=True)
         if device.type == "cuda":
@@ -248,6 +272,18 @@ def run_samples(args, model, rows, device):
             save_visualization(output / f"{stem}_aligned_depth.png", aligned_full, valid_full)
             diagnostics.update(gam_alpha=result["gam_alpha"].item(), gam_beta=result["gam_beta"].item(),
                                gam_left_coverage=float(valid_full.mean()))
+            points = result["gam_fit_points"].item()
+            consensus = result["gam_consensus"].item()
+            gate = result.get("fiu_attention")
+            diagnostics.update(
+                prior_view=args.prior_view, rgb_factor=args.rgb_factor,
+                alignment="fixed" if args.fixed_alignment else "ransac",
+                gam_fit_valid=bool(result["gam_fit_valid"].item()), gam_fit_points=points,
+                gam_consensus=consensus, gam_inlier_fraction=(
+                    consensus / points if points and args.fixed_alignment is None else None),
+                fiu_gate_bypass=args.bypass_gate,
+                fiu_last_gate_mean=gate.float().mean().item() if gate is not None else None,
+            )
             if not valid_full.any():
                 logging.warning("%s: GAM has zero support. Check RT, disparity sign and calibration.", stem)
         (output / f"{stem}_alignment.json").write_text(
@@ -285,6 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--depth-anything-encoder", default="vitl", choices=["vits", "vitb", "vitl", "vitg"]
     )
     parser.add_argument("--depth-anything-input-size", type=int, default=518)
+    parser.add_argument("--architecture", choices=("legacy", "r7"), default="legacy")
+    parser.add_argument("--prior-view", choices=("texture", "left"), default="texture")
+    parser.add_argument("--fixed-alignment", type=float, nargs=2, metavar=("ALPHA", "BETA"),
+                        help="Frozen reciprocal-cue fit in metres for the R7 model")
+    parser.add_argument("--bypass-gate", action="store_true", help="Keep the same network and set a_t to one")
+    parser.add_argument("--rgb-factor", type=float, default=1.0, help="Uniform online texture attenuation")
     parser.add_argument("--use-gem", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--use-gam", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--use-fiu", action=argparse.BooleanOptionalAction, default=True)
