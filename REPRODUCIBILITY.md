@@ -52,6 +52,8 @@ Prepare a UTF-8 `data/index.jsonl` with one synchronized sample per line. Start 
 
 ## Scene split
 
+See the [dataset split table](README.md#dataset-splits), [CSV](results/r7/dataset_splits.csv) and [Excel workbook](results/r7/TCAStereo_R7.xlsx) for the R7 partitions. The counts below refer to SPECK3D.
+
 | Section 4.1 | Physical scenes | Stereo pairs |
 | --- | ---: | ---: |
 | Training | 175 | 22,818 |

@@ -2,6 +2,8 @@
 
 *Depth Estimation with Monocular Prior for Tri-Camera Active Stereo Matching*
 
+[Dataset splits](../../README.md#dataset-splits) · [Split CSV](dataset_splits.csv) · [Download the Excel workbook](TCAStereo_R7.xlsx) · [KITTI](#kitti-local-validation) · [SPECK3D](#speck3d-held-out-test) · [Scenes](#paired-scene-comparison)
+
 The CSV files preserve the precision of the reported tables. The `_sd` columns contain the displayed standard deviations. Percentages use a 0–100 scale. Empty cells follow the dashes in the printed tables. [protocol.json](protocol.json) records the settings in Sections 3.4–4.6. [summary.json](summary.json) contains calculations from the displayed values.
 
 ```powershell
@@ -28,6 +30,65 @@ Run from the repository root. The [verification script](../../scripts/verify_r7.
 | Table 12, p. 27 | [RGB attenuation](12_attenuation.csv) | Uniform multiplication of RGB intensities, with IR inputs fixed. The reference is A in Table 9(a) |
 | Figure 12, p. 28 | [Inference iterations](fig12_iterations.csv) | Eight SceneFlow points from the figure plotting data, 22 training iterations. Times are in seconds |
 
+To compare the CSVs with a local copy of the R7 manuscript, run the following from the repository root. The optional PDF check reads Section 4.1, the Table 3 sample counts and every result cell in Tables 5–7. It checks the printed precision, including the signs of the scene differences.
+
+```powershell
+python -m pip install pypdf==6.21.4
+python -m scripts.verify_r7 --paper "path/to/paper_R7.pdf"
+```
+
+## KITTI local validation
+
+[Table 5, p. 20](05_kitti.csv) uses the local validation split of each labeled training set. Section 4.1 uses **seed 42** for these partitions. The reference training runs use **seeds 0–4** and their final checkpoints. Tables 5 and 6 report mean ± SD for accuracy. Inference time includes stereo matching and, when used, online prior extraction and geometric alignment.
+
+### KITTI-2012
+
+Of the 194 labeled pairs, 155 are for training and 39 for local validation. Bad3.0 is a percentage and AvgErr is in pixels. Noc denotes non-occluded pixels.
+
+| Method | Noc Bad3.0 (%) | Noc AvgErr (px) | All Bad3.0 (%) | All AvgErr (px) |
+| --- | ---: | ---: | ---: | ---: |
+| MoCha-Stereo | 1.06 ± 0.01 | 0.42 ± 0.01 | 1.36 ± 0.01 | 0.43 ± 0.01 |
+| CREStereo | 1.14 ± 0.02 | 0.43 ± 0.01 | 1.46 ± 0.02 | 0.46 ± 0.01 |
+| MCStereo | 1.04 ± 0.02 | 0.40 ± 0.01 | 1.34 ± 0.01 | 0.43 ± 0.01 |
+| IGEV++ | 1.04 ± 0.01 | 0.41 ± 0.01 | 1.36 ± 0.01 | 0.43 ± 0.02 |
+| Selective-IGEV | 1.07 ± 0.02 | 0.39 ± 0.00 | 1.38 ± 0.02 | 0.41 ± 0.01 |
+| ViTAStereo | 0.93 ± 0.01 | 0.37 ± 0.01 | 1.16 ± 0.01 | 0.39 ± 0.01 |
+| MonSter | 0.84 ± 0.01 | – | 1.09 ± 0.01 | – |
+| DEFOM-Stereo | 0.94 ± 0.01 | 0.34 ± 0.01 | 1.18 ± 0.01 | 0.38 ± 0.01 |
+| TCAStereo | 0.85 ± 0.01 | 0.33 ± 0.01 | 1.11 ± 0.01 | 0.36 ± 0.01 |
+
+### KITTI-2015
+
+Of the 200 labeled pairs, 160 are for training and 40 for local validation. D1-fg and D1-all are percentages. The last column reproduces the single time per method reported across the two KITTI panels in Table 5.
+
+| Method | Noc D1-fg (%) | Noc D1-all (%) | All D1-fg (%) | All D1-all (%) | Table 5 time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoCha-Stereo | 2.42 ± 0.02 | 1.44 ± 0.01 | 2.43 ± 0.02 | 1.53 ± 0.01 | 0.415 |
+| CREStereo | 2.60 ± 0.03 | 1.54 ± 0.01 | 2.86 ± 0.03 | 1.69 ± 0.02 | 0.434 |
+| MCStereo | 2.55 ± 0.03 | 1.46 ± 0.01 | 2.51 ± 0.02 | 1.55 ± 0.01 | 0.247 |
+| IGEV++ | 2.54 ± 0.02 | 1.42 ± 0.01 | 2.54 ± 0.03 | 1.51 ± 0.01 | 0.257 |
+| Selective-IGEV | 2.55 ± 0.03 | 1.44 ± 0.01 | 2.61 ± 0.02 | 1.55 ± 0.02 | 0.263 |
+| ViTAStereo | 2.90 ± 0.03 | 1.41 ± 0.01 | 2.99 ± 0.03 | 1.50 ± 0.01 | – |
+| MonSter | – | 1.33 ± 0.00 | – | 1.41 ± 0.00 | 0.405 |
+| DEFOM-Stereo | 2.24 ± 0.02 | 1.33 ± 0.00 | 2.23 ± 0.02 | 1.41 ± 0.01 | 0.275 |
+| TCAStereo | 2.20 ± 0.02 | 1.33 ± 0.01 | 2.21 ± 0.01 | 1.41 ± 0.00 | 0.365 |
+
+## SPECK3D held-out test
+
+[Table 6, p. 21](06_speck3d.csv) scores 3,230 retained stereo pairs from 21 scenes held out for final evaluation. Training uses 22,818 pairs from 175 other scenes. [Table 3](03_screening.csv) reports screening of 3,518 candidates, with 288 rejected (8.19%). The [split CSV](dataset_splits.csv) counts retained test pairs.
+
+| Method | EPE (px) | >1 px (%) | >2 px (%) | >3 px (%) | B-EPE (px) | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MoCha-Stereo | 0.61 ± 0.00 | 6.41 ± 0.02 | 2.13 ± 0.01 | 1.14 ± 0.00 | 1.36 ± 0.03 | 0.368 |
+| Selective-IGEV | 0.56 ± 0.00 | 6.16 ± 0.03 | 1.96 ± 0.01 | 1.05 ± 0.01 | 1.28 ± 0.03 | 0.222 |
+| DLNR | 0.62 ± 0.01 | 6.25 ± 0.04 | 1.95 ± 0.02 | 1.04 ± 0.01 | 1.41 ± 0.04 | 0.172 |
+| MonSter | 0.67 ± 0.01 | 8.73 ± 0.06 | 3.02 ± 0.02 | 1.73 ± 0.01 | 1.54 ± 0.04 | 0.307 |
+| IGEV++ | 0.65 ± 0.00 | 6.92 ± 0.03 | 2.48 ± 0.01 | 1.20 ± 0.00 | 1.46 ± 0.03 | 0.209 |
+| DEFOM-Stereo | 0.69 ± 0.01 | 8.81 ± 0.05 | 3.09 ± 0.02 | 1.78 ± 0.01 | 1.59 ± 0.05 | 0.233 |
+| TCAStereo | 0.49 ± 0.01 | 5.97 ± 0.04 | 1.83 ± 0.02 | 0.95 ± 0.01 | 1.08 ± 0.03 | 0.281 |
+
+For each run, pool valid pixels across frames. The boundary mask includes both endpoints of each valid, finite four-neighbor GT pair with an absolute disparity jump greater than 3 px. Take the union without dilation and include valid negative disparities. Divide the total absolute boundary error by the total boundary pixel count. Frames with empty masks contribute zero to both sums.
+
 ## Paired scene comparison
 
 The [reported differences](07_scene_deltas.csv) define the unit of resampling. The bootstrap uses NumPy `default_rng(2026)` to draw one 10,000 × 21 matrix of scene indices with replacement. Both metrics use the same draws. The 2.5th and 97.5th percentiles describe variation across scenes conditional on their five-run summaries. These means give one vote to each scene. Table 6 weights pixels across the retained frames in each run.
@@ -38,6 +99,35 @@ The [reported differences](07_scene_deltas.csv) define the unit of resampling. T
 | B-EPE | −0.2000 | [−0.2601, −0.1401] | 20 / 21 |
 
 Both errors are lower in 18 scenes. To apply the same procedure to another paired CSV, run `python -m scripts.verify_r7 --deltas out/five_runs/scene_deltas.csv`.
+
+<details>
+<summary>Table 7, p. 22 · All 21 paired differences in pixels</summary>
+
+| Scene | ΔEPE (px) | ΔB-EPE (px) |
+| --- | ---: | ---: |
+| S01 | -0.0421 | -0.0761 |
+| S02 | -0.0673 | -0.3496 |
+| S03 | -0.0412 | -0.2570 |
+| S04 | -0.0557 | -0.0576 |
+| S05 | -0.1276 | -0.3836 |
+| S06 | -0.0421 | -0.3196 |
+| S07 | -0.1722 | -0.3130 |
+| S08 | +0.0215 | -0.0734 |
+| S09 | -0.0262 | -0.3234 |
+| S10 | -0.1001 | -0.1947 |
+| S11 | +0.0305 | -0.1782 |
+| S12 | -0.0787 | -0.1878 |
+| S13 | -0.0344 | -0.1268 |
+| S14 | -0.1475 | -0.4229 |
+| S15 | -0.0725 | -0.1068 |
+| S16 | -0.0537 | -0.1181 |
+| S17 | -0.1030 | -0.0855 |
+| S18 | -0.1125 | -0.4509 |
+| S19 | -0.0243 | -0.0676 |
+| S20 | -0.0770 | +0.1129 |
+| S21 | -0.1439 | -0.2203 |
+
+</details>
 
 ## Controls
 

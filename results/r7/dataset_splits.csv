@@ -1,0 +1,5 @@
+dataset,width_px,height_px,train_pairs,val_pairs,test_pairs,train_scenes,test_scenes,split_seed,evaluation_split,results_table
+SceneFlow,960,540,35454,,4379,,,,test,4
+KITTI-2012,1240,376,155,39,195,,,42,val,5
+KITTI-2015,1242,374,160,40,200,,,42,val,5
+SPECK3D,640,512,22818,,3230,175,21,,test,6

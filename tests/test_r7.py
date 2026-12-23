@@ -15,7 +15,7 @@ from core.tca.gam import GlobalAlignmentModule
 from scripts.evaluate import evaluate, aggregate
 from scripts.reference_analysis import analyze, screen, sensitivity
 from scripts.split_speck3d import COUNTS
-from scripts.verify_r7 import DATA, read_csv, verify
+from scripts.verify_r7 import DATA, check_printed_results, read_csv, verify, verify_splits
 from train_tca import sequence_loss
 
 
@@ -27,6 +27,29 @@ class PaperDataTests(unittest.TestCase):
         self.assertEqual(report["controls"]["b_ViT-L"]["H-E"], [0.14, 0.39])
         self.assertEqual(COUNTS["train"]["pairs"], 22818)
         self.assertEqual(sum(p["pairs"] for p in COUNTS.values()), report["retained_pairs"])
+
+    def test_r7_scoring_partitions(self):
+        protocol = json.loads((DATA / "protocol.json").read_text(encoding="utf-8"))
+        splits = read_csv(DATA / "dataset_splits.csv")
+        verify_splits(splits, protocol)
+        self.assertEqual([(s["dataset"], int(s[s["evaluation_split"] + "_pairs"])) for s in splits],
+                         [("SceneFlow", 4379), ("KITTI-2012", 39), ("KITTI-2015", 40), ("SPECK3D", 3230)])
+        self.assertEqual(protocol["speck3d"]["train"], COUNTS["train"])
+        self.assertEqual(protocol["speck3d"]["test"], COUNTS["val"])
+        splits[1]["evaluation_split"] = "test"
+        with self.assertRaisesRegex(ValueError, "KITTI-2012"):
+            verify_splits(splits, protocol)
+
+    def test_r7_printed_precision_and_dashes(self):
+        row = dict(method="IGEV++", a="1.33", a_sd="0.00", b="", b_sd="", time_s="0.405")
+        page = "IGEV++[33] 1.33±0.00 – 0.405"
+        self.assertEqual(check_printed_results(page, [row], ["a", "b"], 5), 3)
+        with self.assertRaisesRegex(ValueError, "duplicate method"):
+            check_printed_results(page, [row, row], ["a", "b"], 5)
+        for edit in (dict(a_sd="0.0"), dict(a_sd=""), dict(b="0.00", b_sd="0.00"),
+                     dict(time_s=""), dict(a="1.34")):
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, "Table 5"):
+                check_printed_results(page, [dict(row, **edit)], ["a", "b"], 5)
 
     def test_rig_depth_agrees_with_q_and_scaled_intrinsics(self):
         root = DATA.parents[1] / "configs" / "capture"

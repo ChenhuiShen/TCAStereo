@@ -4,6 +4,7 @@ import argparse
 import csv
 import itertools
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -46,8 +47,104 @@ def check(actual, expected, label, decimals=8):
         raise ValueError(f"{label}: got {actual}, expected {expected}")
 
 
+def verify_splits(rows, protocol):
+    """Check the paper's partitions and the scoring subset of each benchmark."""
+    public = protocol["public_benchmarks"]
+    sf, speck = public["SceneFlow"], protocol["speck3d"]
+    expected = [
+        ("SceneFlow", *sf["size_wh"], sf["train_pairs"], "", sf["test_pairs"], "", "", "", "test", 4),
+    ]
+    for year in (2012, 2015):
+        k = public[f"kitti{year}"]
+        check(k["train"] + k["val"], k["labeled"], f"KITTI-{year} labeled training pairs")
+        expected.append((f"KITTI-{year}", *k["size_wh"], k["train"], k["val"], k["test"],
+                         "", "", k["split_seed"], "val", 5))
+    train, test = speck["train"], speck["test"]
+    expected.append(("SPECK3D", speck["width"], speck["height"], train["pairs"], "", test["pairs"],
+                     train["scenes"], test["scenes"], "", "test", 6))
+    fields = ("dataset", "width_px", "height_px", "train_pairs", "val_pairs", "test_pairs",
+              "train_scenes", "test_scenes", "split_seed", "evaluation_split", "results_table")
+    check(len(rows), len(expected), "Dataset count")
+    for row, values in zip(rows, expected):
+        if row != dict(zip(fields, map(str, values))):
+            raise ValueError(f"Split differs from R7 protocol for {values[0]}: {row}")
+
+
+def check_printed_results(page, rows, metrics, table):
+    """Match complete printed rows, preserving dashes, zero SDs and decimal places."""
+    lines = ["".join(line.split()) for line in page.splitlines()]
+    if len({row["method"] for row in rows}) != len(rows):
+        raise ValueError(f"Table {table}: duplicate method")
+    for row in rows:
+        cells = []
+        for metric in metrics:
+            mean, sd = row[metric], row[metric + "_sd"]
+            if bool(mean) != bool(sd):
+                raise ValueError(f"Table {table}: incomplete {metric} for {row['method']}")
+            cells.append(f"{mean}±{sd}" if mean else "–")
+        cells.append(row["time_s"] or "–")
+        method = re.escape(row["method"])
+        pattern = method + r"(?:\[\d+\]|\(Ours\))" + re.escape("".join(cells))
+        if not any(re.fullmatch(pattern, line) for line in lines):
+            raise ValueError(f"Table {table}: PDF and CSV differ for {row['method']}")
+    return len(rows) * (len(metrics) + 1)
+
+
+def verify_paper(path, directory=DATA):
+    """Compare the R7 split counts and Tables 5–7 with the supplied manuscript."""
+    from pypdf import PdfReader
+
+    pdf = PdfReader(path)
+    pages = {n: pdf.pages[n - 1].extract_text() for n in (14, 17, 20, 21, 22)}
+    splits = read_csv(directory / "dataset_splits.csv")
+    sf, k12, k15, speck = splits
+    protocol = json.loads((directory / "protocol.json").read_text(encoding="utf-8"))
+    verify_splits(splits, protocol)
+
+    def require(page, phrase):
+        text = re.sub(r"(?<=[a-z])-\s*\n(?=[a-z])", "", pages[page])
+        if "".join(phrase.split()) not in "".join(text.split()):
+            raise ValueError(f"PDF page {page} differs from the split data: {phrase}")
+
+    def size(row):
+        return f"{row['width_px']}×{row['height_px']}"
+
+    def labeled(row):
+        return int(row["train_pairs"]) + int(row["val_pairs"])
+
+    require(14, f"{int(sf['train_pairs']):,} training image pairs and {int(sf['test_pairs']):,} "
+                f"test pairs with an original resolution of {sf['height_px']}×{sf['width_px']}")
+    require(14, f"{labeled(k12)}/{k12['test_pairs']} and {labeled(k15)}/{k15['test_pairs']} "
+                f"training/test pairs at {size(k12)} and {size(k15)}")
+    for row in (k12, k15):
+        require(14, f"(seed {row['split_seed']})")
+        require(14, f"{row['train_pairs']}/{row['val_pairs']} {row['dataset']}")
+    require(17, f"SPECK3D uses {size(speck)} images")
+    require(17, f"{protocol['speck3d']['retained_pairs']:,} retained pairs comprise "
+                f"{int(speck['train_pairs']):,} training pairs from {speck['train_scenes']} scenes "
+                f"and {int(speck['test_pairs']):,} test pairs from {speck['test_scenes']} scenes")
+    screening = read_csv(directory / "03_screening.csv")
+    require(17, "Stereo pairs " + " ".join(f"{int(r['pairs']):,}" for r in screening))
+    require(17, "Rejection rate (%) – – " + screening[-1]["rejection_pct"])
+
+    kitti = [f"k{year}_{area}_{metric}" for year, metrics in
+             ((12, ("bad3_pct", "avgerr_px")), (15, ("d1_fg_pct", "d1_all_pct")))
+             for area in ("noc", "all") for metric in metrics]
+    errors = ("epe_px", "bad1_pct", "bad2_pct", "bad3_pct", "b_epe_px")
+    n5 = check_printed_results(pages[20], read_csv(directory / "05_kitti.csv"), kitti, 5)
+    n6 = check_printed_results(pages[21], read_csv(directory / "06_speck3d.csv"), errors, 6)
+    printed = re.findall(r"(S\d\d)([+-]\d\.\d{4})([+-]\d\.\d{4})",
+                         "".join(pages[22].split()).replace("−", "-"))
+    scenes = read_csv(directory / "07_scene_deltas.csv")
+    if sorted(printed) != [(r["scene_id"], r["delta_epe_px"], r["delta_b_epe_px"]) for r in scenes]:
+        raise ValueError("Table 7: PDF and CSV scene differences do not match")
+    return {"datasets": len(splits), "table_5_cells": n5, "table_6_cells": n6,
+            "table_7_cells": 2 * len(printed)}
+
+
 def verify(directory=DATA):
     protocol = json.loads((directory / "protocol.json").read_text(encoding="utf-8"))
+    verify_splits(read_csv(directory / "dataset_splits.csv"), protocol)
     data = protocol["speck3d"]
     counts = {"01": 6, "02": 6, "03": 3, "04": 9, "05": 9, "06": 7, "07": 21,
               "08": 7, "09a": 4, "09bc": 22, "10": 6, "11": 3, "12": 5, "fig12": 8}
@@ -136,10 +233,14 @@ def verify(directory=DATA):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--deltas", type=Path, help="Use a custom paired scene CSV")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--paper", type=Path, help="Check R7 splits and Tables 5–7 against the PDF")
+    mode.add_argument("--deltas", type=Path, help="Use a custom paired scene CSV")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = bootstrap(read_csv(args.deltas)) if args.deltas else verify()
+    if args.paper:
+        report["paper"] = verify_paper(args.paper)
     result = json.dumps(report, indent=2, allow_nan=False)
     print(result)
     if args.output:

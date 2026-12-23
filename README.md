@@ -19,7 +19,24 @@
 | Signed stereo | [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
 | Evaluation | [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
 
-SPECK3D comprises **26,048 retained stereo pairs** across 196 scenes. The training set contains 22,818 pairs from 175 scenes. The held-out test set contains 3,230 pairs from 21 scenes.
+## Dataset splits
+
+[Download the R7 workbook](results/r7/TCAStereo_R7.xlsx) · [Split counts as CSV](results/r7/dataset_splits.csv) · [KITTI results](results/r7/README.md#kitti-local-validation) · [SPECK3D results](results/r7/README.md#speck3d-held-out-test)
+
+R7 Section 4.1, pp. 14 and 17. Counts are stereo pairs. The last column identifies the split scored in the paper.
+
+| Dataset | Width × height (px) | Training | Validation | Test | Scored split |
+| --- | ---: | ---: | ---: | ---: | --- |
+| SceneFlow | 960 × 540 | 35,454 | — | 4,379 | [Test, Table 4](results/r7/04_sceneflow.csv) |
+| KITTI-2012 | 1240 × 376 | 155 | 39 | 195 | [Local validation, Table 5](results/r7/05_kitti.csv) |
+| KITTI-2015 | 1242 × 374 | 160 | 40 | 200 | [Local validation, Table 5](results/r7/05_kitti.csv) |
+| SPECK3D | 640 × 512 | 22,818 | — | 3,230 | [Held-out test, Table 6](results/r7/06_speck3d.csv) |
+
+**KITTI.** Seed 42 partitions the 194 and 200 labeled training pairs into training and local validation. The test column lists the official test sets. Table 5 scores the 39 and 40 local validation pairs.
+
+**SPECK3D.** The 26,048 retained pairs come from 175 training scenes and 21 held-out test scenes. [Table 3](results/r7/03_screening.csv) accounts for all 3,518 test candidates, of which 3,230 were retained and 288 rejected. The 21 test scenes serve only for final evaluation.
+
+## R7 results
 
 Run the following from the repository root with NumPy installed to recompute the [21 paired scene differences](results/r7/07_scene_deltas.csv) summary, 10,000-draw intervals, screening totals and camera controls.
 
