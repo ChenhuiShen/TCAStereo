@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 import sys
-from typing import Optional
+from typing import Optional, Sequence
 
 import torch
 import torch.nn as nn
@@ -28,6 +28,25 @@ MODEL_CONFIGS = {
 }
 
 
+def select_prior_blocks(model: nn.Module, encoder: str, indices: Sequence[int]) -> None:
+    """Keep a ViT prefix and feed four explicit block outputs into the frozen DPT head.
+
+    Load the original weights strictly before truncating. Each selected token map
+    depends on every preceding transformer block in the prefix.
+    """
+    backbone = model.pretrained
+    if getattr(backbone, "chunked_blocks", False):
+        raise ValueError("Prior block selection requires the unchunked Depth Anything V2 backbone")
+    selected = list(indices)
+    if (len(selected) != 4 or any(type(i) is not int for i in selected)
+            or selected != sorted(set(selected)) or selected[0] < 0
+            or selected[-1] >= len(backbone.blocks)):
+        raise ValueError(f"Use four increasing --prior-blocks in [0, {len(backbone.blocks) - 1}]")
+    backbone.blocks = backbone.blocks[:selected[-1] + 1]
+    backbone.n_blocks = len(backbone.blocks)
+    model.intermediate_layer_idx[encoder] = selected
+
+
 class DepthAnythingV2Prior(nn.Module):
     """Run the official Depth Anything V2 model on a batched RGB tensor.
 
@@ -43,6 +62,7 @@ class DepthAnythingV2Prior(nn.Module):
         repository_path: Optional[str] = None,
         input_size: int = 518,
         model: Optional[nn.Module] = None,
+        prior_blocks: Optional[Sequence[int]] = None,
     ) -> None:
         super().__init__()
         if encoder not in MODEL_CONFIGS:
@@ -84,6 +104,9 @@ class DepthAnythingV2Prior(nn.Module):
                 state = state["state_dict"]
             model.load_state_dict(state, strict=True)
 
+        self.default_blocks = tuple(getattr(model, "intermediate_layer_idx", {}).get(encoder, ()))
+        if prior_blocks is not None:
+            select_prior_blocks(model, encoder, prior_blocks)
         self.model = model
         for parameter in self.model.parameters():
             parameter.requires_grad = False

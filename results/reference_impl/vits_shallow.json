@@ -1,0 +1,720 @@
+{
+  "configuration": {
+    "architecture": "r7",
+    "gem_weights": "real",
+    "device": "cpu",
+    "stereo_repeats": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "gam_output": "gate",
+    "prior_view": "texture",
+    "torch": "2.8.0+cpu",
+    "seed": 17,
+    "signed_max_disp": 32,
+    "synthetic_input_wh": [
+      128,
+      64
+    ],
+    "batch_size": 1,
+    "iterations": 2,
+    "calibration": "configs/capture",
+    "encoder": "vits",
+    "prior_input_size": 112,
+    "prior_blocks": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "retained_block_count": 4
+  },
+  "weights": {
+    "prior_sha256": "715fade13be8f229f8a70cc02066f656f2423a59effd0579197bbf57860e1378",
+    "stereo": "seeded initialization"
+  },
+  "registered": {
+    "total": 36699629,
+    "trainable": 24160364,
+    "frozen": 12539265
+  },
+  "used": {
+    "total": 36506516,
+    "trainable": 24041491,
+    "frozen": 12465025
+  },
+  "supported_flops": 20565437440,
+  "flops_by_operator": {
+    "aten.convolution": 18633484288,
+    "aten.addmm": 1826095104,
+    "aten.bmm": 105858048
+  },
+  "modules": {
+    "cnet": {
+      "registered": {
+        "total": 4321184,
+        "trainable": 4321184,
+        "frozen": 0
+      },
+      "used": {
+        "total": 4321184,
+        "trainable": 4321184,
+        "frozen": 0
+      },
+      "supported_flops": 5765070848,
+      "calls": 1
+    },
+    "update_block": {
+      "registered": {
+        "total": 4108384,
+        "trainable": 4108384,
+        "frozen": 0
+      },
+      "used": {
+        "total": 4108384,
+        "trainable": 4108384,
+        "frozen": 0
+      },
+      "supported_flops": 4673110016,
+      "calls": 2
+    },
+    "context_zqr_convs": {
+      "registered": {
+        "total": 1328256,
+        "trainable": 1328256,
+        "frozen": 0
+      },
+      "used": {
+        "total": 1328256,
+        "trainable": 1328256,
+        "frozen": 0
+      },
+      "supported_flops": 594542592
+    },
+    "feature": {
+      "registered": {
+        "total": 6650976,
+        "trainable": 4694944,
+        "frozen": 1956032
+      },
+      "used": {
+        "total": 6650976,
+        "trainable": 4694944,
+        "frozen": 1956032
+      },
+      "supported_flops": 1648752640,
+      "calls": 2
+    },
+    "stem_2": {
+      "registered": {
+        "total": 10080,
+        "trainable": 10080,
+        "frozen": 0
+      },
+      "used": {
+        "total": 10080,
+        "trainable": 10080,
+        "frozen": 0
+      },
+      "supported_flops": 82575360,
+      "calls": 2
+    },
+    "stem_4": {
+      "registered": {
+        "total": 184320,
+        "trainable": 184320,
+        "frozen": 0
+      },
+      "used": {
+        "total": 184320,
+        "trainable": 184320,
+        "frozen": 0
+      },
+      "supported_flops": 377487360,
+      "calls": 2
+    },
+    "spx_4": {
+      "registered": {
+        "total": 60480,
+        "trainable": 60480,
+        "frozen": 0
+      },
+      "used": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "supported_flops": 0
+    },
+    "spx_2": {
+      "registered": {
+        "total": 49152,
+        "trainable": 49152,
+        "frozen": 0
+      },
+      "used": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "supported_flops": 0
+    },
+    "spx": {
+      "registered": {
+        "total": 9225,
+        "trainable": 9225,
+        "frozen": 0
+      },
+      "used": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "supported_flops": 0
+    },
+    "spx_2_gru": {
+      "registered": {
+        "total": 53440,
+        "trainable": 53440,
+        "frozen": 0
+      },
+      "used": {
+        "total": 53440,
+        "trainable": 53440,
+        "frozen": 0
+      },
+      "supported_flops": 167772160,
+      "calls": 1
+    },
+    "spx_gru": {
+      "registered": {
+        "total": 9225,
+        "trainable": 9225,
+        "frozen": 0
+      },
+      "used": {
+        "total": 9225,
+        "trainable": 9225,
+        "frozen": 0
+      },
+      "supported_flops": 37748736,
+      "calls": 1
+    },
+    "conv": {
+      "registered": {
+        "total": 221184,
+        "trainable": 221184,
+        "frozen": 0
+      },
+      "used": {
+        "total": 221184,
+        "trainable": 221184,
+        "frozen": 0
+      },
+      "supported_flops": 452984832,
+      "calls": 2
+    },
+    "desc": {
+      "registered": {
+        "total": 9312,
+        "trainable": 9312,
+        "frozen": 0
+      },
+      "used": {
+        "total": 9312,
+        "trainable": 9312,
+        "frozen": 0
+      },
+      "supported_flops": 18874368,
+      "calls": 2
+    },
+    "corr_stem": {
+      "registered": {
+        "total": 1744,
+        "trainable": 1744,
+        "frozen": 0
+      },
+      "used": {
+        "total": 1744,
+        "trainable": 1744,
+        "frozen": 0
+      },
+      "supported_flops": 28311552,
+      "calls": 1
+    },
+    "corr_feature_att": {
+      "registered": {
+        "total": 34056,
+        "trainable": 34056,
+        "frozen": 0
+      },
+      "used": {
+        "total": 34056,
+        "trainable": 34056,
+        "frozen": 0
+      },
+      "supported_flops": 34603008,
+      "calls": 1
+    },
+    "mccv": {
+      "registered": {
+        "total": 32580,
+        "trainable": 32580,
+        "frozen": 0
+      },
+      "used": {
+        "total": 32580,
+        "trainable": 32580,
+        "frozen": 0
+      },
+      "supported_flops": 853475328,
+      "calls": 1
+    },
+    "cost_agg": {
+      "registered": {
+        "total": 706976,
+        "trainable": 706976,
+        "frozen": 0
+      },
+      "used": {
+        "total": 706960,
+        "trainable": 706960,
+        "frozen": 0
+      },
+      "supported_flops": 132833280,
+      "calls": 1
+    },
+    "classifier": {
+      "registered": {
+        "total": 216,
+        "trainable": 216,
+        "frozen": 0
+      },
+      "used": {
+        "total": 216,
+        "trainable": 216,
+        "frozen": 0
+      },
+      "supported_flops": 3538944,
+      "calls": 1
+    },
+    "gem": {
+      "registered": {
+        "total": 8294916,
+        "trainable": 8294916,
+        "frozen": 0
+      },
+      "used": {
+        "total": 8294916,
+        "trainable": 8294916,
+        "frozen": 0
+      },
+      "supported_flops": 1577783296,
+      "calls": 2
+    },
+    "gam": {
+      "registered": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "used": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "supported_flops": 470016,
+      "calls": 1
+    },
+    "fiu": {
+      "registered": {
+        "total": 30690,
+        "trainable": 30690,
+        "frozen": 0
+      },
+      "used": {
+        "total": 30690,
+        "trainable": 30690,
+        "frozen": 0
+      },
+      "supported_flops": 86704128,
+      "calls": 2
+    },
+    "depth_prior": {
+      "registered": {
+        "total": 10583233,
+        "trainable": 0,
+        "frozen": 10583233
+      },
+      "used": {
+        "total": 10508993,
+        "trainable": 0,
+        "frozen": 10508993
+      },
+      "supported_flops": 4025653248,
+      "calls": 1
+    },
+    "fiu.encoder": {
+      "registered": {
+        "total": 11937,
+        "trainable": 11937,
+        "frozen": 0
+      },
+      "used": {
+        "total": 11937,
+        "trainable": 11937,
+        "frozen": 0
+      },
+      "supported_flops": 48365568,
+      "calls": 4
+    },
+    "depth_prior.model.pretrained.blocks": {
+      "registered": {
+        "total": 7100928,
+        "trainable": 0,
+        "frozen": 7100928
+      },
+      "used": {
+        "total": 7100928,
+        "trainable": 0,
+        "frozen": 7100928
+      },
+      "supported_flops": 1928337408
+    },
+    "depth_prior.model.depth_head.resize_layers.0": {
+      "registered": {
+        "total": 36912,
+        "trainable": 0,
+        "frozen": 36912
+      },
+      "used": {
+        "total": 36912,
+        "trainable": 0,
+        "frozen": 36912
+      },
+      "supported_flops": 9437184,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.resize_layers.1": {
+      "registered": {
+        "total": 36960,
+        "trainable": 0,
+        "frozen": 36960
+      },
+      "used": {
+        "total": 36960,
+        "trainable": 0,
+        "frozen": 36960
+      },
+      "supported_flops": 9437184,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.resize_layers.2": {
+      "registered": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "used": {
+        "total": 0,
+        "trainable": 0,
+        "frozen": 0
+      },
+      "supported_flops": 0,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.resize_layers.3": {
+      "registered": {
+        "total": 1327488,
+        "trainable": 0,
+        "frozen": 1327488
+      },
+      "used": {
+        "total": 1327488,
+        "trainable": 0,
+        "frozen": 1327488
+      },
+      "supported_flops": 84934656,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.layer1_rn": {
+      "registered": {
+        "total": 27648,
+        "trainable": 0,
+        "frozen": 27648
+      },
+      "used": {
+        "total": 27648,
+        "trainable": 0,
+        "frozen": 27648
+      },
+      "supported_flops": 113246208,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.layer2_rn": {
+      "registered": {
+        "total": 55296,
+        "trainable": 0,
+        "frozen": 55296
+      },
+      "used": {
+        "total": 55296,
+        "trainable": 0,
+        "frozen": 55296
+      },
+      "supported_flops": 56623104,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.layer3_rn": {
+      "registered": {
+        "total": 110592,
+        "trainable": 0,
+        "frozen": 110592
+      },
+      "used": {
+        "total": 110592,
+        "trainable": 0,
+        "frozen": 110592
+      },
+      "supported_flops": 28311552,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.layer4_rn": {
+      "registered": {
+        "total": 221184,
+        "trainable": 0,
+        "frozen": 221184
+      },
+      "used": {
+        "total": 221184,
+        "trainable": 0,
+        "frozen": 221184
+      },
+      "supported_flops": 14155776,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.refinenet1": {
+      "registered": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "used": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "supported_flops": 671088640,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.refinenet2": {
+      "registered": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "used": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "supported_flops": 167772160,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.refinenet3": {
+      "registered": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "used": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "supported_flops": 41943040,
+      "calls": 1
+    },
+    "depth_prior.model.depth_head.scratch.refinenet4": {
+      "registered": {
+        "total": 151872,
+        "trainable": 0,
+        "frozen": 151872
+      },
+      "used": {
+        "total": 78016,
+        "trainable": 0,
+        "frozen": 78016
+      },
+      "supported_flops": 5767168,
+      "calls": 1
+    }
+  },
+  "tensor_shapes": {
+    "stem_2": [
+      1,
+      32,
+      32,
+      64
+    ],
+    "stem_4": [
+      1,
+      128,
+      16,
+      32
+    ],
+    "conv": [
+      1,
+      96,
+      16,
+      32
+    ],
+    "desc": [
+      1,
+      96,
+      16,
+      32
+    ],
+    "corr_stem": [
+      1,
+      8,
+      16,
+      16,
+      32
+    ],
+    "corr_feature_att": [
+      1,
+      8,
+      16,
+      16,
+      32
+    ],
+    "cost_agg": [
+      1,
+      8,
+      16,
+      16,
+      32
+    ],
+    "classifier": [
+      1,
+      1,
+      16,
+      16,
+      32
+    ],
+    "depth_prior.model.depth_head.resize_layers.0": [
+      1,
+      48,
+      32,
+      64
+    ],
+    "depth_prior.model.depth_head.resize_layers.1": [
+      1,
+      96,
+      16,
+      32
+    ],
+    "depth_prior.model.depth_head.resize_layers.2": [
+      1,
+      192,
+      8,
+      16
+    ],
+    "depth_prior.model.depth_head.resize_layers.3": [
+      1,
+      384,
+      4,
+      8
+    ],
+    "depth_prior.model.depth_head.scratch.layer1_rn": [
+      1,
+      64,
+      32,
+      64
+    ],
+    "depth_prior.model.depth_head.scratch.layer2_rn": [
+      1,
+      64,
+      16,
+      32
+    ],
+    "depth_prior.model.depth_head.scratch.layer3_rn": [
+      1,
+      64,
+      8,
+      16
+    ],
+    "depth_prior.model.depth_head.scratch.layer4_rn": [
+      1,
+      64,
+      4,
+      8
+    ],
+    "depth_prior.model.depth_head.scratch.refinenet4": [
+      1,
+      64,
+      8,
+      16
+    ],
+    "depth_prior.model.depth_head.scratch.refinenet3": [
+      1,
+      64,
+      16,
+      32
+    ],
+    "depth_prior.model.depth_head.scratch.refinenet2": [
+      1,
+      64,
+      32,
+      64
+    ],
+    "depth_prior.model.depth_head.scratch.refinenet1": [
+      1,
+      64,
+      64,
+      128
+    ],
+    "depth_prior": [
+      1,
+      1,
+      64,
+      128
+    ],
+    "fiu.encoder": [
+      1,
+      32,
+      16,
+      32
+    ],
+    "spx_2_gru": [
+      1,
+      64,
+      32,
+      64
+    ],
+    "spx_gru": [
+      1,
+      9,
+      64,
+      128
+    ]
+  },
+  "active_prior": {
+    "encoder": "vits",
+    "taps": "0 1 2 3",
+    "executed_blocks": "0 1 2 3",
+    "tapped_blocks_active": 7100928,
+    "preceding_blocks_active": 0,
+    "other_vit_active": 753408,
+    "vit_active": 7854336,
+    "vit_registered": 7854720,
+    "dpt_active": 2654657,
+    "prior_active": 10508993,
+    "prior_registered": 10583233
+  }
+}

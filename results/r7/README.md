@@ -18,7 +18,7 @@ Run from the repository root. The [verification script](../../scripts/verify_r7.
 | Table 1, p. 16 | [Reference differences](01_reference.csv) | MAE, RMSE and 95th percentile of absolute disparity differences, in pixels |
 | Table 2, p. 16 | [Sensitivity bands and reference replacement](02_sensitivity.csv) | Coverage of jointly valid pixels in each RMS band. The final two rows score the same 200 frames |
 | Table 3, p. 17 | [SGM screening](03_screening.csv) | 3,230 retained pairs with projected reference, 288 rejected with independent reference. The composite weights the two group means by pair count |
-| Table 4, p. 18 | [SceneFlow](04_sceneflow.csv) | Error, time per pair and parameter count |
+| Table 4, p. 19 | [SceneFlow](04_sceneflow.csv) | Error, time per pair and [parameter counting conventions](parameter_scope.csv) |
 | Table 5, p. 20 | [Local KITTI validation](05_kitti.csv) | 2012 Bad3 and AvgErr, 2015 D1-fg and D1-all. `noc` denotes non-occluded pixels |
 | Table 6, p. 21 | [SPECK3D](06_speck3d.csv) | Five-run summary with pixel pooling within runs |
 | Table 7, p. 22 | [Paired scene differences](07_scene_deltas.csv) | S01–S21 in paper order. Each value is TCAStereo minus Selective-IGEV after averaging runs for that scene |
@@ -30,14 +30,23 @@ Run from the repository root. The [verification script](../../scripts/verify_r7.
 | Table 12, p. 27 | [RGB attenuation](12_attenuation.csv) | Uniform multiplication of RGB intensities, with IR inputs fixed. The reference is A in Table 9(a) |
 | Figure 12, p. 28 | [Inference iterations](fig12_iterations.csv) | Eight SceneFlow points from the figure plotting data, 22 training iterations. Times are in seconds |
 
-To compare the CSVs with a local copy of the R7 manuscript, run the following from the repository root. The optional PDF check reads Section 4.1, the Table 3 sample counts and every result cell in Tables 5–7. It checks the printed precision, including the signs of the scene differences.
+Page numbers refer to the submitted manuscript. The [PDF check](../../scripts/r7_pdf.py) compares Section 4.1 and the numerical entries in Tables 1–12, preserving printed precision and the signs of scene differences. For the 125-page submission it checks both manuscript copies, the parameter definitions on response pp. 2–3 and the [two response tables](SCENES.md). It also accepts the 35-page standalone R7 manuscript, where Table 4 starts on p. 18.
 
 ```powershell
 python -m pip install pypdf==6.21.4
+python -m scripts.verify_r7 --paper "path/to/PR-D-26-02417_R7.pdf"
 python -m scripts.verify_r7 --paper "path/to/paper_R7.pdf"
 ```
 
+## Parameter counts and reference geometry
+
+Table 4 gives **46.10 M total** for TCAStereo ViT-L, comprising 17.05 M trainable and 29.05 M frozen parameters. The frozen count includes stereo and prior layers. The entries for DEFOM-Stereo (47.30 M) and MonSter (53.38 M) refer to trainable parameters. The [scope CSV](parameter_scope.csv) separates these conventions. For the prior contribution, the response counts retained ViT layers that execute at inference. See the [active ViT breakdown](../reference_impl/README.md#active-vit-parameters) and [model profiles](../reference_impl/README.md) for per-module counts and forward operations measured with the public code.
+
+The [reference scan guide](REFERENCE.md) connects the marker fit and two-view projection to Tables 1–3, including the 36 perturbations, reference replacement and SGM screening.
+
 ## KITTI local validation
+
+Use the [validation manifest and scoring commands](KITTI.md) to compute the four metrics per year on a local set of predictions.
 
 [Table 5, p. 20](05_kitti.csv) uses the local validation split of each labeled training set. Section 4.1 uses **seed 42** for these partitions. The reference training runs use **seeds 0–4** and their final checkpoints. Tables 5 and 6 report mean ± SD for accuracy. Inference time includes stereo matching and, when used, online prior extraction and geometric alignment.
 
@@ -91,6 +100,8 @@ For each run, pool valid pixels across frames. The boundary mask includes both e
 
 ## Paired scene comparison
 
+The [scene and seed CSV](scene_seed_scores.csv) contains 420 scores from Tables R4.1a–b. The [decimal arithmetic check](SCENES.md) reconstructs the 84 scene means and 42 signed differences below.
+
 The [reported differences](07_scene_deltas.csv) define the unit of resampling. The bootstrap uses NumPy `default_rng(2026)` to draw one 10,000 × 21 matrix of scene indices with replacement. Both metrics use the same draws. The 2.5th and 97.5th percentiles describe variation across scenes conditional on their five-run summaries. These means give one vote to each scene. Table 6 weights pixels across the retained frames in each run.
 
 | Metric | Mean difference (px) | 95% scene interval (px) | Scenes with lower error |
@@ -133,4 +144,4 @@ Both errors are lower in 18 scenes. To apply the same procedure to another paire
 
 In panel b, `H−E` sets each gate to one with E's weights. Its EPE and B-EPE changes are +0.09 and +0.26 px for ViT-S, and +0.14 and +0.39 px for ViT-L. The interaction is `(E−D)−(C−B)`. Panel c holds the RGB modality fixed for `E−G` and `C−F`. With GAM, `E−G` gives 0.00 and −0.02 px for ViT-S, and −0.01 and −0.02 px for ViT-L. The interaction is `(E−G)−(C−F)`. Each contrast uses values from its own panel and prior.
 
-See [evaluation commands](../../REPRODUCIBILITY.md#training-and-evaluation) for generating new measurements and [implementation parameters](../reference_impl/vits_parameters.csv) for the separate module count of the repository model.
+See [evaluation commands](../../REPRODUCIBILITY.md#training-and-evaluation) for generating new measurements and [implementation profiles](../reference_impl/README.md) for the separate module count of the repository model.

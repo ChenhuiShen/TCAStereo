@@ -161,6 +161,22 @@ def paired_scenes(folders, pair):
             for s in sorted(by_scene) for delta in [np.mean(by_scene[s], axis=0)]]
 
 
+def model_settings(run_info):
+    """Compare model settings within a method across seeds, allowing different trained weights."""
+    details = run_info.get("details")
+    if not details:
+        return None
+    config = details.get("config", {})
+    # The architecture record stores the resolved defaults, including the actual prior taps.
+    fields = ("architecture", "use_gem", "use_gam", "use_fiu", "prior_view",
+              "fixed_alignment", "rgb_factor", "valid_iters", "max_disp", "shining",
+              "gam_ransac_iterations", "gam_ransac_threshold", "gam_min_points",
+              "depth_anything_encoder", "depth_anything_input_size", "mixed_precision",
+              "corr_levels", "corr_radius", "n_downsample", "slow_fast_gru", "n_gru_layers")
+    return (details.get("architecture"), details.get("sha256", {}).get("prior"),
+            details.get("parameters"), {k: config[k] for k in fields if k in config})
+
+
 def aggregate(folders, output, pair=None):
     """Combine per-run scalars only after checking the dataset and scoring settings."""
     if len(folders) < 2 or len({p.resolve() for p in folders}) != len(folders):
@@ -171,6 +187,7 @@ def aggregate(folders, output, pair=None):
     seed_ids = set()
     scene_runs = []
     used_weights = set()
+    settings_by_method = {}
     for folder in folders:
         config = json.loads((folder / "evaluation.json").read_text(encoding="utf-8"))
         seed = config.get("seed")
@@ -178,6 +195,11 @@ def aggregate(folders, output, pair=None):
             if seed in seed_ids:
                 raise ValueError(f"Duplicate run seed {seed}")
             seed_ids.add(seed)
+        for key in config["predictions"]:
+            signature = model_settings(config.get("run_info", {}).get(key, {}))
+            if key in settings_by_method and signature != settings_by_method[key]:
+                raise ValueError(f"Inconsistent model configuration across runs for {key}")
+            settings_by_method[key] = signature
         if pair:
             for key in pair:
                 details = config.get("run_info", {}).get(key, {}).get("details", {})

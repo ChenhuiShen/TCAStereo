@@ -15,7 +15,7 @@ from PIL import Image
 import torch
 import torch.nn.functional as F
 
-from core.TCAStereo import TCAStereo
+from core.TCAStereo import TCAStereo, add_fusion_options
 from core.tca.calibration import load_calibration
 from core.utils.frame_utils import readPFM, writePFM
 from core.utils.utils import InputPadder
@@ -67,7 +67,10 @@ def collect_samples(args):
         row["rt"] = row.get("rt") or args.rt
         row["rt_direction"] = args.rt_direction or row.get("rt_direction")
         required = ["left", "right", "calibration"]
-        if args.prior_view == "left":
+        if not args.use_gam:
+            for key in ("rt", "texture", "mono_depth"):
+                row.pop(key, None)
+        elif args.prior_view == "left":
             row["texture"] = row.get("left")
             row.pop("rt", None)
         else:
@@ -117,7 +120,19 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> bool:
         load_fusion(model, checkpoint)
         return True
     training_args = checkpoint.get("args") or {}
+    if getattr(model, "depth_prior", None) is not None:
+        trained_blocks = training_args.get("prior_blocks")
+        trained_encoder = training_args.get("depth_anything_encoder")
+        prior = model.depth_prior
+        if training_args.get("depth_anything_checkpoint"):
+            if trained_encoder and trained_encoder != prior.encoder:
+                raise ValueError(f"Checkpoint uses --depth-anything-encoder {trained_encoder}")
+            trained_blocks = trained_blocks or prior.default_blocks
+        if trained_blocks and list(trained_blocks) != list(prior.model.intermediate_layer_idx[prior.encoder]):
+            raise ValueError(f"Checkpoint uses --prior-blocks {' '.join(map(str, trained_blocks))}")
     model.training_record = dict(step=checkpoint.get("step"), seed=training_args.get("seed"),
+                                 gam_output=training_args.get("gam_output"), gem_weights=training_args.get("gem_weights"),
+                                 prior_blocks=training_args.get("prior_blocks"),
                                  architecture=training_args.get("architecture"),
                                  git=checkpoint.get("git"))
     state = checkpoint.get("model", checkpoint.get("state_dict", checkpoint))
@@ -178,6 +193,8 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("Use a brightness factor from 0 to 1")
     if not Path(args.checkpoint).is_file():
         raise FileNotFoundError(f"Missing trained TCAStereo checkpoint: {args.checkpoint}")
+    if args.prior_blocks and (not args.use_gam or any(row.get("mono_depth") for row in rows)):
+        raise ValueError("--prior-blocks selects an online prior. For cached runs, set it at cache creation.")
     if not args.use_gam or all(row.get("mono_depth") for row in rows):
         args.depth_anything_checkpoint = None
     if args.depth_anything_checkpoint and not Path(args.depth_anything_checkpoint).is_file():
@@ -206,7 +223,7 @@ def run_samples(args, model, rows, device):
             raise ValueError(f"Left/right dimensions differ at sample {index}")
         h, w = left.shape[-2:]
         calibration = load_calibration(row["calibration"], row.get("rt"), row["rt_direction"],
-                                       left_view=args.prior_view == "left")
+                                       left_view=not args.use_gam or args.prior_view == "left")
         mono_depth = texture = None
         if args.use_gam and row.get("mono_depth"):
             mono_depth = load_mono_depth(row["mono_depth"], device)
@@ -256,7 +273,8 @@ def run_samples(args, model, rows, device):
         Image.fromarray(valid.astype(np.uint8) * 255).save(output / f"{stem}_valid.png")
         source = {k: str(Path(v).resolve()) if k != "rt_direction" else v for k, v in row.items()}
         diagnostics = dict(source, inference_seconds=elapsed[-1], valid_depth_fraction=float(valid.mean()),
-                           demo_only=args.demo_only, checkpoint=str(args.checkpoint))
+                           demo_only=args.demo_only, checkpoint=str(args.checkpoint),
+                           gam_output=result["gam_output"], gem_weights=model.gem_weights if model.use_gem else None)
         if args.use_gam:
             mask = result["gam_valid_left"].float()
             aligned = result["aligned_depth_left"].float()
@@ -281,6 +299,8 @@ def run_samples(args, model, rows, device):
                 gam_fit_valid=bool(result["gam_fit_valid"].item()), gam_fit_points=points,
                 gam_consensus=consensus, gam_inlier_fraction=(
                     consensus / points if points and args.fixed_alignment is None else None),
+                gam_initialization_changed_pixels=int(torch.count_nonzero(
+                    result["recurrent_start_low"] != result["initial_disparity_low"]).item()),
                 fiu_gate_bypass=args.bypass_gate,
                 fiu_last_gate_mean=gate.float().mean().item() if gate is not None else None,
             )
@@ -321,6 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--depth-anything-encoder", default="vitl", choices=["vits", "vitb", "vitl", "vitg"]
     )
     parser.add_argument("--depth-anything-input-size", type=int, default=518)
+    add_fusion_options(parser)
     parser.add_argument("--architecture", choices=("legacy", "r7"), default="legacy")
     parser.add_argument("--prior-view", choices=("texture", "left"), default="texture")
     parser.add_argument("--fixed-alignment", type=float, nargs=2, metavar=("ALPHA", "BETA"),

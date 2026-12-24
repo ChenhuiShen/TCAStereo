@@ -6,6 +6,8 @@
 
 ## Reproduction resources
 
+The submitted R7 response cites [revision 9ef0bcd](https://github.com/ChenhuiShen/TCAStereo/tree/9ef0bcdd3292f945a025d28bd36021a078b0ca52). The current branch adds [fusion controls for new experiments](REPRODUCIBILITY.md#fusion-controls) and [measurements of the public implementation](results/reference_impl/README.md). The paper tables retain the submitted values.
+
 **[SPECK3D dataset.rar on Baidu Netdisk](https://pan.baidu.com/s/1w0DNfxQ6qwRQoeb6KXa3zg?pwd=he2j)** · Extraction code **`he2j`**
 
 | Resource | Entry points |
@@ -13,11 +15,14 @@
 | Code and environments | [Reproduction guide](REPRODUCIBILITY.md) · [Training](train_tca.py) · [Inference](infer_tca.py) · [Setup](scripts/setup_tca.py) |
 | Pretrained weights | [Stereo downloads and checksums](baselines/weights.py) · [Depth Anything V2](scripts/setup_tca.py) · [Synthetic fusion demo](weights/tca_synthetic_demo.pth) |
 | R7 results | [Tables 1–12 and Figure 12](results/r7/README.md) · [Experiment settings](results/r7/protocol.json) · [Bootstrap and control contrasts](results/r7/summary.json) |
+| Parameter accounting | [Table 4 counting conventions](results/r7/parameter_scope.csv) · [Active ViT-S/B/L parameters](results/reference_impl/README.md#active-vit-parameters) · [ViT-S profiles and feature shapes](results/reference_impl/README.md) |
+| SPECK3D scene scores | [420 scores by scene and seed](results/r7/scene_seed_scores.csv) · [Recompute Table 7](results/r7/SCENES.md) |
+| Reference geometry | [Register and reproject scans](results/r7/REFERENCE.md) · [Measure sensitivity and reference agreement](scripts/reference_analysis.py) |
 | Capture geometry | [Camera parameters, external RT and native reference statistics](configs/capture/README.md) · [Conversion](scripts/convert_capture.py) |
 | Data and calibration | [Index format](configs/speck3d.index.example.jsonl) · [Intrinsics template](configs/calibration.example.json) · [External RT template](configs/rt_left_to_texture.example.json) |
 | Scene partition | [Split and validate manifests](scripts/split_speck3d.py) · [Scene and pair counts](REPRODUCIBILITY.md#scene-split) |
 | Signed stereo | [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
-| Evaluation | [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
+| Evaluation | [KITTI-2012 and KITTI-2015](results/r7/KITTI.md) · [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
 
 ## Dataset splits
 
@@ -38,7 +43,7 @@ R7 Section 4.1, pp. 14 and 17. Counts are stereo pairs. The last column identifi
 
 ## R7 results
 
-Run the following from the repository root with NumPy installed to recompute the [21 paired scene differences](results/r7/07_scene_deltas.csv) summary, 10,000-draw intervals, screening totals and camera controls.
+Run the following from the repository root with NumPy installed to check the 420 scene scores, [21 paired scene differences](results/r7/07_scene_deltas.csv), 10,000-draw intervals, screening totals and camera controls.
 
 ```powershell
 python -m scripts.verify_r7
@@ -56,7 +61,7 @@ python -m scripts.verify_r7
 Select `--architecture r7` for the three-level ConvGRU reference implementation. The synthetic demonstration uses `--architecture legacy` for its LSTM checkpoint.
 
 * The third RGB/texture camera is geometrically related to the left infrared camera through an external rigid transformation (RT).
-* GEM enhances geometric structures at four scales—1/4, 1/8, 1/16, and 1/32—using Gaussian high-pass filtering, FFT, and four learnable complex-valued frequency-domain kernels.
+* GEM enhances geometric structures at four scales—1/4, 1/8, 1/16, and 1/32—using a Gaussian residual, FFT and four learnable frequency-domain kernels. Use `--gem-weights real` for real maps or `--gem-weights complex` for the original public checkpoint format.
 * R7 GAM projects stereo depth into the texture camera, fits the reciprocal inverse-depth cue to axial depth with RANSAC and returns disparity and support on the left grid. The `--prior-view left` branch aligns the native left image directly.
 * R7 FIU uses a shared encoder on the aligned and recurrent disparities. Its sigmoid gate attenuates each signed stereo update on the projected support.
 * Depth Anything V2 uses the official implementation with frozen weights and supports either online inference or offline monocular-depth caching.
@@ -181,7 +186,7 @@ Supply a compatible full stereo checkpoint at the example path for initializatio
 ### TCAStereo
 
 ```powershell
-python -m unittest discover -s tests -p "test_t*.py" -v
+python -m unittest discover -s tests -v
 ```
 
 The unit tests cover RT direction and unit handling, RANSAC-based global alignment, GEM gradient propagation, FIU valid-region handling, and the Depth Anything V2 tensor interface.

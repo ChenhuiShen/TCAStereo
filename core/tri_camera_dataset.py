@@ -58,6 +58,7 @@ class TriCameraDataset(Dataset):
         gt_convention: str = "left-right",
         gt_scale: float = 1.0,
         prior_view: str = "texture",
+        use_gam: bool = True,
     ) -> None:
         super().__init__()
         self.manifest_path = Path(manifest_path).expanduser().resolve()
@@ -75,7 +76,7 @@ class TriCameraDataset(Dataset):
         self.include_zero = include_zero
         self.gt_convention = gt_convention
         self.gt_scale = gt_scale
-        self.left_view = prior_view == "left"
+        self.left_view = prior_view == "left" or not use_gam
         if self.left_view and self.texture_size:
             raise ValueError("Left-view priors use the stereo grid")
         if self.crop_size is not None and any(value <= 0 for value in self.crop_size):
@@ -89,6 +90,9 @@ class TriCameraDataset(Dataset):
                 if not line.strip():
                     continue
                 sample = json.loads(line)
+                if not use_gam:
+                    sample.pop("mono_depth", None)
+                    sample.pop("rt", None)
                 if self.left_view:
                     sample["texture"] = sample["left"]
                 missing = {"left", "right", "texture", "disparity"} - set(sample)

@@ -38,6 +38,7 @@ def main(args: argparse.Namespace) -> None:
         encoder=args.encoder,
         repository_path=args.repository,
         input_size=args.input_size,
+        prior_blocks=args.prior_blocks,
     ).to(device).eval()
     output = Path(args.output_directory)
     output.mkdir(parents=True, exist_ok=True)
@@ -55,6 +56,7 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--repository", default="third_party/Depth-Anything-V2")
     parser.add_argument("--encoder", default="vitl", choices=["vits", "vitb", "vitl", "vitg"])
+    parser.add_argument("--prior-blocks", type=int, nargs=4, metavar=("B1", "B2", "B3", "B4"))
     parser.add_argument("--input-size", type=int, default=518)
     parser.add_argument("--output-directory", default="cache/depth_anything_v2")
     parser.add_argument("--device", default="cuda")

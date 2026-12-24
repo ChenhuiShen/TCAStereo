@@ -160,6 +160,18 @@ class PaperDataTests(unittest.TestCase):
             self.assertEqual(report["seeds"], [0, 1])
             self.assertEqual(report["b_epe_px"]["mean"], 1.5)
             self.assertEqual(len(read_csv(root / "pair/scene_seed_results.csv")), 8)
+            for seed, run in enumerate(runs):
+                path = run / "evaluation.json"
+                cfg = json.loads(path.read_text(encoding="utf-8"))
+                details = dict(architecture=dict(gam_output="gate", bypass_gate=bool(seed)),
+                               config=dict(seed=seed), sha256=dict(checkpoint=str(seed), prior="same"))
+                cfg["run_info"]["t"] = dict(details=details)
+                path.write_text(json.dumps(cfg), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Inconsistent model configuration"):
+                aggregate(runs, root / "mixed", ("t", "s"))
+            details["architecture"]["bypass_gate"] = False
+            path.write_text(json.dumps(cfg), encoding="utf-8")
+            aggregate(runs, root / "matched", ("t", "s"))
             np.save(methods["t"] / "0.npy", [[np.nan, 2]])
             with self.assertRaisesRegex(ValueError, "strict"):
                 evaluate(manifest, methods, root / "bad", strict=True)

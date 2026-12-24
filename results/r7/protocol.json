@@ -101,6 +101,16 @@
     "prior": "Depth Anything V2",
     "vit_l_total_params_m": 46.1,
     "vit_l_trainable_params_m": 17.05,
+    "vit_l_frozen_params_m": 29.05,
+    "parameter_scope": {
+      "source": "R7 response to Reviewer 3, comment 2, pp. 2-3",
+      "table_11": "whole configuration",
+      "prior": "retained ViT layers executed at inference",
+      "prior_trainable_params_m": 0,
+      "frozen": ["frozen stereo backbone", "retained prior layers"],
+      "shared_parameters": "count once",
+      "shared_operations": "count every call"
+    },
     "gam": {
       "cue": "1/max(q_m,1e-6)",
       "max_points": 50000,

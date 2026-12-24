@@ -327,8 +327,19 @@ class SubModule(nn.Module):
                 m.bias.data.zero_()
 
 
+def retain_stages(stages, counts):
+    """Keep every stage transition and an explicit prefix of its residual repeats."""
+    limits = tuple(map(len, stages))
+    if counts is None:
+        return stages
+    if len(counts) != len(stages) or any(type(n) is not int or not 1 <= n <= limit
+                                          for n, limit in zip(counts, limits)):
+        raise ValueError(f"Expected one --stereo-repeats value per stage, from 1 up to {limits}")
+    return nn.Sequential(*(stage[:count] for stage, count in zip(stages, counts)))
+
+
 class Feature(SubModule):
-    def __init__(self, pretrained=True):
+    def __init__(self, pretrained=True, repeats=None):
         super(Feature, self).__init__()
         # efficientnetv2_l   91.5M 91557602
         config = {'url': '', 'file': 'pretrain/tf_efficientnetv2_l-d664b728.pth', 'input_size': (3, 384, 384),
@@ -342,15 +353,17 @@ class Feature(SubModule):
         chans = [32, 64, 96, 224, 384]
 
         layers = [1,2,3,5,6]
+        stages = retain_stages(model.blocks[:layers[-1]], repeats)
+        self.stage_repeats = tuple(map(len, stages))
         self.conv_stem = model.conv_stem
         self.bn1 = model.bn1
         #self.act1 = model.act1
 
-        self.block0 = torch.nn.Sequential(*model.blocks[0:layers[0]])
-        self.block1 = torch.nn.Sequential(*model.blocks[layers[0]:layers[1]])
-        self.block2 = torch.nn.Sequential(*model.blocks[layers[1]:layers[2]])
-        self.block3 = torch.nn.Sequential(*model.blocks[layers[2]:layers[3]])
-        self.block4 = torch.nn.Sequential(*model.blocks[layers[3]:layers[4]])
+        self.block0 = torch.nn.Sequential(*stages[0:layers[0]])
+        self.block1 = torch.nn.Sequential(*stages[layers[0]:layers[1]])
+        self.block2 = torch.nn.Sequential(*stages[layers[1]:layers[2]])
+        self.block3 = torch.nn.Sequential(*stages[layers[2]:layers[3]])
+        self.block4 = torch.nn.Sequential(*stages[layers[3]:layers[4]])
         # 冻结block0到block4这几个层的参数
         for param in self.block0.parameters():
             param.requires_grad = False
@@ -381,4 +394,3 @@ class Feature(SubModule):
         x4 = self.deconv8_4(x8, x4)
         x4 = self.conv4(x4)
         return [x4, x8, x16, x32]
-

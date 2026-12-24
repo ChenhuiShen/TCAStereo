@@ -1,4 +1,4 @@
-"""Paper-aligned tri-camera extension of the existing SpeckleStereo network."""
+"""TCAStereo reference implementation and explicit controls for new experiments."""
 
 from __future__ import annotations
 
@@ -23,11 +23,46 @@ from core.tca import (
 )
 
 
+def add_fusion_options(parser):
+    parser.add_argument("--stereo-repeats", type=int, nargs=6, metavar="N",
+                        help="Retain the first N blocks of each of six EfficientNetV2 stages")
+    parser.add_argument("--prior-blocks", type=int, nargs=4, metavar=("B1", "B2", "B3", "B4"),
+                        help="Four increasing zero-based ViT taps. Retain blocks 0 through B4 for the DPT head")
+    parser.add_argument("--gem-weights", choices=("complex", "real"), default="complex",
+                        help="Use complex checkpoint weights or the real maps in Eq. (1)")
+    parser.add_argument("--gam-output", choices=("auto", "gate", "diagnostic", "initialize"),
+                        default="auto", help="Route aligned disparity to FIU, diagnostics or the first lookup")
+
+
+def gam_route(args):
+    """Resolve the path once, including the original no-FIU diagnostic behavior."""
+    gam, fiu = getattr(args, "use_gam", True), getattr(args, "use_fiu", True)
+    mode = getattr(args, "gam_output", "auto")
+    default = ("gate" if fiu else "diagnostic") if gam else "off"
+    if not gam and getattr(args, "fixed_alignment", None) is not None:
+        raise ValueError("--fixed-alignment requires GAM")
+    if mode == "auto" or mode == default:
+        return default
+    if mode == "initialize" and gam and not fiu and args.architecture == "r7":
+        return mode
+    raise ValueError(f"Incompatible --gam-output {mode}. Use --gam-output auto for the selected modules"
+                     " or --architecture r7 --use-gam --no-use-fiu --gam-output initialize")
+
+
+def recurrent_start(initial, alignment, route):
+    """An explicit initialization control for new runs. Preserve P0 outside the support."""
+    if route == "initialize":
+        return torch.where(alignment.valid_left, alignment.aligned_disparity_left.to(initial.dtype), initial)
+    return initial
+
+
 class TCAStereo(SpeckleStereo):
     """SpeckleStereo with GEM, calibrated GAM and recurrent FIUs."""
 
     def __init__(self, args):
+        route = gam_route(args)
         super().__init__(args)
+        self.gam_output = route
         self.use_gem = bool(getattr(args, "use_gem", True))
         self.use_gam = bool(getattr(args, "use_gam", True))
         self.use_fiu = bool(getattr(args, "use_fiu", True))
@@ -38,7 +73,8 @@ class TCAStereo(SpeckleStereo):
             raise ValueError("Fixed-weight gate bypass requires both GAM and FIU")
         if self.r7 and self.use_fiu and not self.use_gam:
             raise ValueError("The R7 FIU consumes GAM disparity. For stereo use --no-use-gam --no-use-fiu")
-        self.gem = GeometricEnhancementModule() if self.use_gem else None
+        self.gem_weights = getattr(args, "gem_weights", "complex")
+        self.gem = GeometricEnhancementModule(weights=self.gem_weights) if self.use_gem else None
         self.gam = (
             GlobalAlignmentModule(
                 ransac_iterations=int(getattr(args, "gam_ransac_iterations", 128)),
@@ -61,6 +97,7 @@ class TCAStereo(SpeckleStereo):
         if depth_checkpoint and self.use_gam:
             self.depth_prior = DepthAnythingV2Prior(
                 checkpoint_path=depth_checkpoint,
+                prior_blocks=getattr(args, "prior_blocks", None),
                 encoder=getattr(args, "depth_anything_encoder", "vitl"),
                 repository_path=getattr(args, "depth_anything_repo", None),
                 input_size=int(getattr(args, "depth_anything_input_size", 518)),
@@ -182,7 +219,8 @@ class TCAStereo(SpeckleStereo):
             .reshape(1, 1, width, 1)
             .repeat(batch, height, 1, 1)
         )
-        disp = init_disp
+        start_disp = recurrent_start(init_disp, gam_result, self.gam_output)
+        disp = start_disp
         disp_preds = []
         fiu_attention = []
         net_cell = net_list
@@ -228,6 +266,8 @@ class TCAStereo(SpeckleStereo):
             output = {
                 "disparity": disp_up,
                 "initial_disparity_low": init_disp,
+                "recurrent_start_low": start_disp,
+                "gam_output": self.gam_output,
                 "monocular_depth_texture": mono_depth,
                 "fiu_attention": fiu_attention[-1] if fiu_attention else None,
             }
@@ -255,5 +295,7 @@ class TCAStereo(SpeckleStereo):
                 "monocular_depth_texture": mono_depth,
                 "fiu_attention": fiu_attention,
                 "gam": gam_result,
+                "gam_output": self.gam_output,
+                "recurrent_start_low": start_disp,
             }
         return init_disp_up, disp_preds

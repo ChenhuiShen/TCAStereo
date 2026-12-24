@@ -17,11 +17,10 @@ def _group_count(channels: int, maximum: int = 32) -> int:
 
 
 class FrequencyGeometryBlock(nn.Module):
-    """Apply learnable complex filters to a Gaussian high-pass residual.
+    """Filter a Gaussian residual in the spatial Fourier domain.
 
-    The learned complex kernels are stored on a compact reference grid and are
-    interpolated to the current feature resolution. This keeps GEM compatible
-    with arbitrary input sizes while implementing Eq. (1) from the paper.
+    Real mode implements the four real maps of Eq. (1). Complex mode preserves
+    the original public checkpoint layout. Both use the nonredundant rFFT grid.
     """
 
     def __init__(
@@ -30,10 +29,13 @@ class FrequencyGeometryBlock(nn.Module):
         num_kernels: int = 4,
         reference_frequency_size: Tuple[int, int] = (16, 9),
         gaussian_sigma: float = 1.0,
+        weights: str = "complex",
     ) -> None:
         super().__init__()
         if channels <= 0 or num_kernels <= 0:
             raise ValueError("channels and num_kernels must be positive")
+        if weights not in ("complex", "real"):
+            raise ValueError("GEM weights must be real or complex")
         self.channels = channels
         self.num_kernels = num_kernels
         self.reference_frequency_size = reference_frequency_size
@@ -43,7 +45,7 @@ class FrequencyGeometryBlock(nn.Module):
             1.0 / float(num_kernels),
         )
         self.frequency_weight_real = nn.Parameter(real)
-        self.frequency_weight_imag = nn.Parameter(torch.zeros_like(real))
+        self.frequency_weight_imag = nn.Parameter(torch.zeros_like(real)) if weights == "complex" else None
 
         coords = torch.arange(3, dtype=torch.float32) - 1.0
         yy, xx = torch.meshgrid(coords, coords, indexing="ij")
@@ -61,17 +63,25 @@ class FrequencyGeometryBlock(nn.Module):
         )
         self.residual_gain = nn.Parameter(torch.tensor(0.1))
 
-    def _frequency_weights(self, height: int, width_rfft: int) -> torch.Tensor:
-        target = (height, width_rfft)
-        real = self.frequency_weight_real.reshape(
-            self.num_kernels * self.channels, 1, *self.reference_frequency_size
-        )
-        imag = self.frequency_weight_imag.reshape_as(real)
-        real = F.interpolate(real, size=target, mode="bilinear", align_corners=False)
-        imag = F.interpolate(imag, size=target, mode="bilinear", align_corners=False)
-        real = real.reshape(self.num_kernels, self.channels, *target)
-        imag = imag.reshape_as(real)
-        return torch.complex(real, imag)
+    def _frequency_weights(self, height: int, width: int) -> torch.Tensor:
+        target = (height, width // 2 + 1)
+
+        def resize(parameter):
+            # Preserve the original checkpoint's interpolation layout for both components.
+            grid = parameter.float().reshape(-1, 1, *self.reference_frequency_size)
+            resized = F.interpolate(grid, size=target, mode="bilinear", align_corners=False)
+            return resized.reshape(self.num_kernels, self.channels, *target)
+
+        real = resize(self.frequency_weight_real)
+        if self.frequency_weight_imag is not None:
+            return torch.complex(real, resize(self.frequency_weight_imag))
+
+        # The other half-plane is implicit in irfft2. On the DC and (for
+        # even widths) Nyquist columns, tie rows k and -k explicitly so that
+        # the weighted spectrum also represents a real spatial response.
+        mirrored = real.flip(-2).roll(1, dims=-2)
+        edge = torch.arange(target[1], device=real.device)
+        return torch.where((edge == 0) | (2 * edge == width), (real + mirrored) * 0.5, real)
 
     @staticmethod
     def _per_pixel_normalize(value: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:
@@ -84,7 +94,7 @@ class FrequencyGeometryBlock(nn.Module):
             raise ValueError(
                 f"expected [B, {self.channels}, H, W], got {tuple(feature.shape)}"
             )
-        batch, channels, height, width = feature.shape
+        _, channels, height, width = feature.shape
         original_dtype = feature.dtype
 
         # FFT kernels are not consistently supported in fp16, so GEM computes
@@ -99,7 +109,7 @@ class FrequencyGeometryBlock(nn.Module):
         )
         high_pass = feature_float - blurred
         spectrum = torch.fft.rfft2(high_pass, norm="ortho")
-        weights = self._frequency_weights(height, spectrum.shape[-1]).to(spectrum.device)
+        weights = self._frequency_weights(height, width)
         filtered = torch.fft.irfft2(
             spectrum.unsqueeze(1) * weights.unsqueeze(0),
             s=(height, width),
@@ -118,6 +128,7 @@ class GeometricEnhancementModule(nn.Module):
         channels: Sequence[int] = (128, 192, 448, 384),
         num_kernels: int = 4,
         reference_frequency_size: Tuple[int, int] = (16, 9),
+        weights: str = "complex",
     ) -> None:
         super().__init__()
         self.channels = tuple(int(value) for value in channels)
@@ -127,6 +138,7 @@ class GeometricEnhancementModule(nn.Module):
                     value,
                     num_kernels=num_kernels,
                     reference_frequency_size=reference_frequency_size,
+                    weights=weights,
                 )
                 for value in self.channels
             ]

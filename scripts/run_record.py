@@ -40,8 +40,16 @@ def record_run(folder, args, model, weights, training=None):
     if args.manifest:
         files["manifest"] = file_hash(args.manifest)
     counts = module_counts(model) if model is not None else {}
+    architecture = {}
+    if hasattr(model, "gam_output"):
+        prior = model.depth_prior
+        architecture = dict(stereo_repeats=model.feature.stage_repeats,
+                            gem_weights=model.gem_weights if model.use_gem else None,
+                            gam_output=model.gam_output, bypass_gate=model.bypass_gate,
+                            prior_blocks=(prior.model.intermediate_layer_idx[prior.encoder]
+                                          if prior is not None else None))
     info = dict(config=config, config_sha256=config_hash, sha256=files, git=git_revision(),
-                parameters=counts, training=training)
+                parameters=counts, training=training, architecture=architecture)
     (folder / "run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
 
 

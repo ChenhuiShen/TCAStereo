@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import json
 from pathlib import Path
 import random
 from typing import Dict, Iterable, Tuple
@@ -13,8 +14,8 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from scripts.run_record import git_revision, record_run
-from core.TCAStereo import TCAStereo
+from scripts.run_record import file_hash, git_revision, record_run
+from core.TCAStereo import TCAStereo, add_fusion_options
 from core.tri_camera_dataset import TriCameraDataset
 
 
@@ -89,16 +90,22 @@ def train(args: argparse.Namespace) -> None:
         rt_path=args.rt,
         rt_direction=args.rt_direction,
         crop_size=args.image_size,
-        texture_size=args.texture_size,
+        texture_size=args.texture_size if args.use_gam else None,
         random_crop=True,
         include_zero=args.include_zero,
         gt_convention=args.gt_convention,
         gt_scale=args.gt_scale,
         prior_view=args.prior_view,
+        use_gam=args.use_gam,
     )
-    if args.use_gam and args.depth_anything_checkpoint is None and not all(
-        sample.get("mono_depth") for sample in dataset.samples
-    ):
+    cached = [bool(sample.get("mono_depth")) for sample in dataset.samples]
+    if args.use_gam and any(cached) and not all(cached):
+        raise ValueError("Use one prior source per training run, either cached or online")
+    if args.prior_blocks and (not args.use_gam or any(cached)):
+        raise ValueError("--prior-blocks selects an online prior. For cached runs, set it at cache creation.")
+    if not args.use_gam or all(cached):
+        args.depth_anything_checkpoint = None
+    if args.use_gam and args.depth_anything_checkpoint is None and not all(cached):
         raise ValueError(
             "provide --depth-anything-checkpoint or mono_depth for every manifest sample"
         )
@@ -201,6 +208,10 @@ def train(args: argparse.Namespace) -> None:
                     {"model": model.state_dict(), "step": step, "args": vars(args), "git": revision},
                     destination,
                 )
+                record = dict(step=step, seed=args.seed, checkpoint=destination.name,
+                              sha256=file_hash(destination), final=step == args.num_steps)
+                with (output_directory / "checkpoints.jsonl").open("a", encoding="utf-8") as stream:
+                    print(json.dumps(record), file=stream)
                 logging.info("saved %s", destination)
 
 
@@ -243,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-frequency", type=int, default=100)
     parser.add_argument("--save-frequency", type=int, default=2000)
 
+    add_fusion_options(parser)
     parser.add_argument("--architecture", choices=("legacy", "r7"), default="legacy")
     parser.add_argument("--prior-view", choices=("texture", "left"), default="texture")
     parser.add_argument("--fixed-alignment", type=float, nargs=2, metavar=("ALPHA", "BETA"),

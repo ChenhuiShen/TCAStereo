@@ -113,13 +113,33 @@ The [protocol](results/r7/protocol.json) gives the paper settings and benchmark 
 ### Reference network
 
 - `--architecture r7` selects a three-level ConvGRU with 128 hidden channels per level and radius 4. `--architecture legacy` is the default for compatibility with the LSTM demonstration. Use the same architecture for training and inference.
-- GEM operates on each view's four feature maps. Each scale uses a 3 × 3 Gaussian residual, `rfft2` and `irfft2` with a spatial output size, interpolated complex kernels and per-pixel channel normalization with epsilon 1e−5. The cost volume preserves eight correlation groups for the 3D regularizer.
+- GEM operates on each view's four feature maps. Each scale uses a 3 × 3 Gaussian residual, `rfft2` and `irfft2` with a spatial output size, four interpolated frequency maps per channel and per-pixel channel normalization with epsilon 1e−5. The cost volume preserves eight correlation groups for the 3D regularizer.
 - The reference implementation uses the frozen [Depth Anything V2 model and depth head](third_party/Depth-Anything-V2/depth_anything_v2/dpt.py). Its 14-pixel patch encoder reads layers 2, 5, 8, 11 for ViT-S/B and 4, 11, 17, 23 for ViT-L. The relative inverse depth output `q_m` is the online or cached prior. [Repository module counts](results/reference_impl/vits_parameters.csv) and [reported configuration totals](results/r7/11_backbones.csv) describe their respective models.
 - R7 GAM fits `alpha / max(q_m, 1e-6) + beta` in metres on the finite, projected support. Projection keeps the nearest positive depth. The 128 two-point draws use up to 50,000 evenly sampled correspondences, a 32 FP32 epsilon separation and a threshold of `max(0.05 m, 0.01 × depth range)`. At least 32 correspondences and 32 consensus points are required. The least-squares refit allows either sign of scale. Positive finite fitted depths on the support are projected back to the left view.
-- The aligned depth converts back to disparity using the scaled focal length and offset. Both disparity inputs to the shared FIU encoder are divided by `D/4` at quarter resolution. The sigmoid gate multiplies the signed residual and equals one outside support. With `--no-use-fiu`, GAM outputs are diagnostics and the recurrent updates use the stereo residual directly. Use `--bypass-gate` for the E/H fixed-weight comparison.
+- The aligned depth converts back to disparity using the scaled focal length and offset. Both disparity inputs to the shared FIU encoder are divided by `D/4` at quarter resolution. The sigmoid gate multiplies the signed residual and equals one outside support. The default `--no-use-fiu` path records GAM outputs as diagnostics and uses the stereo residual directly. Use `--bypass-gate` for the E/H fixed-weight comparison.
 - For the native left prior use `--architecture r7 --prior-view left` with a calibrated `K_left`, `baseline`, image size and disparity offset. This branch fits left-view axial depth directly. Use a left-grid cache or the native left image. The stereo crop and padding apply to the prior as well.
 - `--fixed-alignment ALPHA BETA` uses coefficients estimated on training data and held constant for evaluation. For online RGB attenuation, set `--rgb-factor` to 1, 0.75, 0.5, 0.25 or 0 and use separate directories. Each frame records projection coverage, fit support, RANSAC consensus and the last gate mean.
 - `--loss-protocol r7` averages over the finite reference mask including signed disparities, uses smooth L1 on the final result and adds the mean absolute error of every upsampled iterate with weight `0.9^(n-i)`. The last iterate enters both terms. `--loss-protocol legacy` selects the original initialization and sequence loss.
+
+### Fusion controls
+
+Use `--architecture r7` on both [training](train_tca.py) and [inference](infer_tca.py) commands. The [revision cited in the response](https://github.com/ChenhuiShen/TCAStereo/tree/9ef0bcdd3292f945a025d28bd36021a078b0ca52) uses complex GEM parameters and a diagnostic GAM path when FIU is disabled. The commands below define reproducible controls for new runs. [Table 10](results/r7/10_modules.csv) preserves the original configuration labels and measurements separately.
+
+| Experiment | Additional options | Effect on the estimate |
+| --- | --- | --- |
+| Stereo | `--no-use-gem --no-use-gam --no-use-fiu` | Starts at stereo P0 and uses the stereo residual. |
+| Stereo with GEM | `--gem-weights real --no-use-gam --no-use-fiu` | Enhances both views before cost construction. |
+| GAM diagnostics | `--no-use-fiu --gam-output diagnostic` | Computes the aligned map and support. The first lookup still uses P0. |
+| GAM initialization | `--no-use-fiu --gam-output initialize` | Uses the aligned disparity at valid quarter-resolution positions and P0 elsewhere for the first lookup. All iterations use the stereo residual. |
+| GAM and FIU | `--gam-output gate` | Starts at P0 and gates each residual using the current and aligned disparities. |
+| Fixed gate, inference only | `--gam-output gate --bypass-gate` | Loads the same weights and runs FIU with its output gate set to one, as in the E/H control. |
+
+GEM defaults to enabled. Add `--no-use-gem` to either GAM-only control to isolate GAM from GEM. With `--gam-output auto`, the resolved route is `gate` with FIU, `diagnostic` with GAM alone and `off` with both disabled. With GAM off, supply the stereo images, calibration and training labels as applicable. With GAM on, supply the matching prior view and its geometry. The [control tests](tests/test_fusion_controls.py) vary the prior and support to check which paths change the final disparity.
+
+- **GEM.** Use `--gem-weights real` for four real maps on the nonredundant rFFT grid. The [implementation](core/tca/gem.py) ties opposite vertical frequencies on the DC and horizontal Nyquist columns. Both modes use a 3 × 3 Gaussian with σ = 1. The default `complex` mode keeps the real and imaginary checkpoint tensors. Match the weight layout at inference.
+- **ViT and DPT.** The [adapter](core/tca/depth_anything.py) loads the complete prior checkpoint before selecting a prefix. `--prior-blocks 0 1 2 3` reads four zero-based intermediate outputs and retains all transformer blocks up to the last index. DPT resizes, projects and refines these features internally. GAM receives the resulting single-channel cue. FIU receives the projected disparity and support. See [active ViT counts](results/reference_impl/README.md#active-vit-parameters) and [DPT tensor shapes](results/reference_impl/README.md#from-the-prior-to-the-recurrent-update). For an offline prior set the block selection when running [cache_depth_prior.py](cache_depth_prior.py) and pass `mono_depth` in the manifest.
+- **Stereo stages.** The default EfficientNetV2 stages use 4, 7, 7, 10, 19 and 25 blocks. `--stereo-repeats 1 1 1 1 1 1` retains the first block in each stage for a shorter model. Training can initialize retained layers from a full stereo checkpoint. Use the matching stage counts and trained weights at inference.
+- **Audit trail.** Each `run.json` records the resolved route, GEM layout, stereo stages and online prior blocks. Training writes the step, seed, filename, SHA-256 and final-step flag to `checkpoints.jsonl`. For GAM runs, `*_alignment.json` includes `gam_initialization_changed_pixels` on the quarter-resolution grid. The multi-run scorer compares recorded model settings and online prior hashes within each method before averaging across seeds.
 
 ### One SPECK3D run
 
@@ -152,6 +172,8 @@ For a five-run study, repeat the commands with independent seeds 0 through 4 and
 `mean_std.csv` gives the mean and sample SD of run scores (divisor 4 for five runs). `scene_seed_results.csv` retains each method, seed and scene. `scene_deltas.csv` averages paired differences across runs before weighting scenes equally. `scene_bootstrap.json` contains the paired scene intervals for this comparison. The [reported Table 7 comparison](results/r7/07_scene_deltas.csv) pairs TCAStereo with Selective-IGEV.
 
 ## Reference analysis
+
+For measured scanner points, follow the [marker registration and reprojection guide](results/r7/REFERENCE.md) to build a reference manifest. For KITTI-2012 and KITTI-2015, use the [separate local validation protocol](results/r7/KITTI.md).
 
 Run `python -m scripts.reference_analysis --grid` for the ordered list of 36 settings. Use `python -m scripts.reference_analysis --manifest data/references.jsonl --output out/reference` to analyze exported disparities. The default reference convention is `right-left`. Each line can select the independent reconstruction, SGM map, perturbations and fixed predictions for that frame.
 

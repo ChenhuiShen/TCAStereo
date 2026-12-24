@@ -1,0 +1,10 @@
+method,table4_params_m,table4_scope,trainable_m,frozen_m,total_m,source
+DLNR,57.38,as_reported,,,,R7 Table 4
+MCStereo,24.63,as_reported,,,,R7 Table 4
+Selective-IGEV,13.14,as_reported,,,,R7 Table 4
+MoCha-Stereo,20.77,as_reported,,,,R7 Table 4
+IGEV++,14.53,as_reported,,,,R7 Table 4
+GREAT-Stereo,14.44,as_reported,,,,R7 Table 4
+MonSter,53.38,trainable,53.38,,,R7 Table 4 and response to Reviewer 3 comment 2 p. 3
+DEFOM-Stereo,47.30,trainable,47.30,,,R7 Table 4 and response to Reviewer 3 comment 2 p. 3
+TCAStereo,46.10,total,17.05,29.05,46.10,R7 Section 4.2 and Tables 4/10/11 and response to Reviewer 3 comment 2 pp. 2-3

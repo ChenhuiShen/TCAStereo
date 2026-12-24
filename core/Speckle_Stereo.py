@@ -91,7 +91,8 @@ class SpeckleStereo(nn.Module):
         self.context_zqr_convs = nn.ModuleList(
             nn.Conv2d(d, self.context_gates * d, 3, padding=1) for d in list(reversed(dims))[:args.n_gru_layers]
         )
-        self.feature = Feature(pretrained=getattr(args, "pretrained_backbone", True))
+        self.feature = Feature(pretrained=getattr(args, "pretrained_backbone", True),
+                               repeats=getattr(args, "stereo_repeats", None))
         self.stem_2 = _stem(3, 32, 2)
         self.stem_4 = _stem(32, 128, 2)
         self.spx_4 = _stem(256, 24, 1)
