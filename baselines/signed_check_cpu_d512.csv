@@ -1,0 +1,9 @@
+method,shift_px,median_px,epe_px,coverage_pct,passed
+selective,8,7.97382,0.03652,100.0,True
+selective,-8,-8.20082,1.73809,100.0,True
+igevpp,8,7.99356,0.01656,100.0,True
+igevpp,-8,-8.00809,0.06335,100.0,True
+dlnr,8,7.99792,0.252,100.0,True
+dlnr,-8,-7.99408,0.25657,100.0,True
+mcstereo,8,8.02703,0.34845,100.0,True
+mcstereo,-8,-7.9711,0.35916,100.0,True

@@ -1,4 +1,4 @@
-"""Fetch the Scene Flow checkpoints referenced by the three upstream projects."""
+"""Fetch the Scene Flow checkpoints referenced by the pinned upstream projects."""
 
 import argparse
 from hashlib import sha256
@@ -11,6 +11,16 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DIR = ROOT / "checkpoints" / "baselines"
 DRIVE = "https://drive.usercontent.google.com/download?export=download&confirm=t&id="
+CLASSICAL = ("bm", "sgbm", "census", "zncc")
+SUBMODULES = {
+    "raft": "RAFT-Stereo",
+    "igev": "IGEV",
+    "mocha": "MoCha-Stereo",
+    "selective": "Selective-Stereo",
+    "igevpp": "IGEV-plusplus",
+    "dlnr": "DLNR",
+    "mcstereo": "MC-Stereo",
+}
 WEIGHTS = {
     "raft": (
         "raftstereo-sceneflow.pth",
@@ -26,6 +36,26 @@ WEIGHTS = {
         "mocha-stereo.pth",
         "https://github.com/ZYangChen/MoCha-Stereo/releases/download/MoCha-Stereo-V1/mocha-stereo.pth",
         "4d26f51d632145ff080b4c516fad958ef1a8c37914d6a1be81bec2b48e7dbe50",
+    ),
+    "selective": (
+        "selective-igev.pth",
+        DRIVE + "1N0VfCFcAwSEPeXdWcrSS0JlNa4xm2gIn",
+        "27286b184d68efe31c150f53229bbe72300c4e302524395f5bfbbad7a4604727",
+    ),
+    "igevpp": (
+        "igev-plusplus.pth",
+        DRIVE + "1n8tu7eoByY_Xpyox5XJnjJC_bGBM2r4M",
+        "550227fb7b73cbe038149ab2c86884866e68af51db7e438e2485da7da3cff433",
+    ),
+    "dlnr": (
+        "dlnr.pth",
+        "https://github.com/David-Zhao-1997/High-frequency-Stereo-Matching-Network/releases/download/v1.0.0/DLNR_SceneFlow.pth",
+        "76e5e66694919133db9cfc8f663cde540b4edf339db37040631befc6fb046e52",
+    ),
+    "mcstereo": (
+        "mc-stereo.pth",
+        DRIVE + "1jfPeAOvjmyMNNftl1cANQICtvLaYprli",
+        "7b5ec24f3764edcc00d40a33fd7a61aad04de18839f62ed1fae9db6d40d89ab0",
     ),
 }
 

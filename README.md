@@ -21,7 +21,7 @@ The submitted R7 response cites [revision 9ef0bcd](https://github.com/ChenhuiShe
 | Capture geometry | [Camera parameters, external RT and native reference statistics](configs/capture/README.md) · [Conversion](scripts/convert_capture.py) |
 | Data and calibration | [Index format](configs/speck3d.index.example.jsonl) · [Intrinsics template](configs/calibration.example.json) · [External RT template](configs/rt_left_to_texture.example.json) |
 | Scene partition | [Split and validate manifests](scripts/split_speck3d.py) · [Scene and pair counts](REPRODUCIBILITY.md#scene-split) |
-| Signed stereo | [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
+| Signed stereo | [Benchmark presets](baselines/benchmark.py) · [Baseline runner](baselines/run.py) · [Signed cost volumes](baselines/signed.py) · [Adapters](baselines/models.py) |
 | Evaluation | [KITTI-2012 and KITTI-2015](results/r7/KITTI.md) · [Shared scoring and repeated runs](scripts/evaluate.py) · [Metric definitions](baselines/data.py) · [Regression tests](tests/test_reproduction.py) |
 
 ## Dataset splits
@@ -195,14 +195,16 @@ The unit tests cover RT direction and unit handling, RANSAC-based global alignme
 
 ### Stereo baselines
 
-Run BM, SGBM, RAFT-Stereo, IGEV-Stereo and MoCha-Stereo on the same rectified pairs. The setup script creates an isolated environment, initializes the three Git submodules, verifies the Scene Flow weights and tests an 8 px shift. Run from the repository root with Git and Python 3.9–3.12.
+Compare **11 stereo methods** on the same rectified pairs. The seven neural models are RAFT-Stereo, IGEV-Stereo, MoCha-Stereo, Selective-IGEV, IGEV++, DLNR and MC-Stereo. BM, SGBM, Census and ZNCC run without weights.
+
+From the repository root, use Git and Python 3.9–3.12. The [installer](scripts/setup_baselines.py) pins the submodules, checks the Scene Flow checkpoints and runs a [signed shift test](baselines/signed_check_cpu.csv). The second command runs the two example pairs on CPU.
 
 ```powershell
 python scripts/setup_baselines.py --backend cpu
-.\.venv-baselines\Scripts\python.exe -m baselines.run --manifest configs/baselines.example.jsonl --methods bm sgbm raft igev mocha --max-width 224 --num-disp 64 --iters 3
+.\.venv-baselines\Scripts\python.exe -m baselines.run --manifest configs/baselines.example.jsonl --methods bm sgbm census zncc raft igev mocha selective igevpp dlnr mcstereo --max-width 224 --num-disp 64 --iters 6
 ```
 
-On Linux, use `./.venv-baselines/bin/python` for the second command. For BM and SGBM alone, run `python scripts/setup_baselines.py --backend opencv`. See the [deployment and evaluation guide (中文)](baselines/README.md) for individual commands, CUDA, custom pairs, ground truth and metrics. Each run writes a separate `summary.csv` under `out/baselines/`.
+On Linux use `./.venv-baselines/bin/python`. Install only the classical methods with `python scripts/setup_baselines.py --backend opencv` or select a subset with `--methods`. See the [deployment guide (中文)](baselines/README.md) and [benchmark runner](baselines/benchmark.py) for Scene Flow, KITTI-2012, KITTI-2015 and SPECK3D inference and scoring.
 
 ## 6. Practical Data Acquisition Considerations
 

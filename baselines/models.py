@@ -8,18 +8,22 @@ from unittest.mock import patch
 
 import numpy as np
 
-from .weights import ROOT, WEIGHTS
+from .weights import ROOT, SUBMODULES, WEIGHTS
 
-NETWORKS = {
-    "raft": ("RAFT-Stereo", "raft_stereo", "RAFTStereo"),
-    "igev": ("IGEV/IGEV-Stereo", "igev_stereo", "IGEVStereo"),
-    "mocha": ("MoCha-Stereo/MoCha-Stereo", "mocha_stereo", "Mocha"),
+NETWORKS = tuple(SUBMODULES)
+ADAPTERS = {"dlnr": "dlnr", "igevpp": "igev_plus"}
+SHARED = {
+    "raft": ("", "raft_stereo", "RAFTStereo"),
+    "igev": ("IGEV-Stereo", "igev_stereo", "IGEVStereo"),
+    "selective": ("Selective-IGEV", "igev_stereo", "IGEVStereo"),
+    "mcstereo": ("", "mc_stereo", "MCStereo"),
+    "mocha": ("MoCha-Stereo", "mocha_stereo", "Mocha"),
 }
 
 
 def _network(method, max_disp):
-    folder, module, name = NETWORKS[method]
-    src = ROOT / "third_party" / folder
+    folder, module, name = SHARED[method]
+    src = ROOT / "third_party" / SUBMODULES[method] / folder
     if not (src / "core" / f"{module}.py").is_file():
         raise FileNotFoundError(f"Missing {src}. Run git submodule update --init")
     if "core" in sys.modules or "nets" in sys.modules:
@@ -35,7 +39,10 @@ def _network(method, max_disp):
     if method == "raft":
         return model_class(args)
 
-    # Both full checkpoints already contain all backbone parameters. Override
+    if method == "mcstereo":
+        args.feature_extractor = "convnext"
+
+    # Full checkpoints already contain all backbone parameters. Override
     # only the extractor's factory during construction to avoid extra downloads.
     import timm
     from torch import nn
@@ -43,7 +50,7 @@ def _network(method, max_disp):
     def backbone(architecture, **kwargs):
         kwargs.pop("pretrained_cfg", None)
         net = timm.create_model(architecture, **dict(kwargs, pretrained=False))
-        if method == "igev" and not hasattr(net, "act1"):
+        if method in ("igev", "selective") and not hasattr(net, "act1"):
             # timm 1.x includes MobileNet's activation inside bn1.
             if not hasattr(net.bn1, "act"):
                 raise RuntimeError("Unexpected MobileNet stem. Use the pinned timm version.")
@@ -66,6 +73,10 @@ def deep_predictor(method, directory, device, iters, max_disp, bidirectional=Fal
         raise RuntimeError("CUDA unavailable. Use --device cpu or install a CUDA build of PyTorch.")
     # The upstream repositories track no ignore rule for __pycache__.
     with patch.object(sys, "dont_write_bytecode", True):
+        if method in ADAPTERS:
+            adapter = import_module(f".{ADAPTERS[method]}", __package__)
+            return adapter.predictor(ROOT / "third_party" / SUBMODULES[method], path, device,
+                                     iters, max_disp, bidirectional)
         model = _network(method, max_disp)
         padder_class = import_module("core.utils.utils").InputPadder
     state = torch.load(path, map_location="cpu", weights_only=True)
@@ -73,6 +84,9 @@ def deep_predictor(method, directory, device, iters, max_disp, bidirectional=Fal
     model.load_state_dict({k.removeprefix("module."): v for k, v in state.items()}, strict=True)
     del state
     model.to(device).eval()
+    if method == "mcstereo":
+        from .mc_stereo import configure, signed_mc_costs
+        configure(model, max_disp, bidirectional)
 
     @torch.inference_mode()
     def predict(left, right):
@@ -86,11 +100,17 @@ def deep_predictor(method, directory, device, iters, max_disp, bidirectional=Fal
         pair = [torch.from_numpy(im).permute(2, 0, 1)[None].to(device, torch.float32)
                 for im in (left, right)]
         padder = padder_class(pair[0].shape, divis_by=32)
-        context = signed_costs(model) if bidirectional and method in ("igev", "mocha") else nullcontext()
+        context = nullcontext()
+        if bidirectional and method in ("igev", "selective", "mocha"):
+            context = signed_costs(model)
+        elif bidirectional and method == "mcstereo":
+            context = signed_mc_costs(model)
         with context:
             output = model(*padder.pad(*pair), iters=iters, test_mode=True)
         # RAFT estimates horizontal flow x_right - x_left.
         disp = -output[1] if method == "raft" else output
+        if method == "mcstereo":
+            disp = output[1]
         return padder.unpad(disp)[0, 0, :, offset:].float().cpu().numpy() - offset
 
     return predict

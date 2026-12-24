@@ -10,3 +10,19 @@
 	path = third_party/MoCha-Stereo
 	url = https://github.com/ZYangChen/MoCha-Stereo.git
 	shallow = true
+[submodule "third_party/Selective-Stereo"]
+	path = third_party/Selective-Stereo
+	url = https://github.com/Windsrain/Selective-Stereo.git
+	shallow = true
+[submodule "third_party/IGEV-plusplus"]
+	path = third_party/IGEV-plusplus
+	url = https://github.com/gangweiX/IGEV-plusplus.git
+	shallow = true
+[submodule "third_party/DLNR"]
+	path = third_party/DLNR
+	url = https://github.com/David-Zhao-1997/High-frequency-Stereo-Matching-Network.git
+	shallow = true
+[submodule "third_party/MC-Stereo"]
+	path = third_party/MC-Stereo
+	url = https://github.com/MiaoJieF/MC-Stereo.git
+	shallow = true

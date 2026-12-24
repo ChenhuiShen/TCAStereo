@@ -11,10 +11,10 @@ import time
 import numpy as np
 from PIL import Image
 
-from scripts.run_record import record_run
+from scripts.run_record import git_revision, record_run
 from .data import StereoMetrics, load_pair, records, synthetic_pair
 from .models import NETWORKS, deep_predictor, opencv_predictor
-from .weights import DEFAULT_DIR, ROOT, WEIGHTS, verify
+from .weights import CLASSICAL, DEFAULT_DIR, ROOT, SUBMODULES, WEIGHTS, verify
 
 
 def predict_pair(predict, left, right, max_width):
@@ -43,10 +43,17 @@ def run_one(method, args):
             verify(path, digest)
         predict = deep_predictor(method, args.weights_dir, args.device, args.iters, args.max_disp,
                                  args.bidirectional)
+    elif method in ("census", "zncc"):
+        from .classical import predictor
+        predict = predictor(method, args.min_disp, args.num_disp, args.block_size)
     else:
         predict = opencv_predictor(method, args.min_disp, args.num_disp, args.block_size)
 
-    record_run(target, args, None, {"checkpoint": path} if method in NETWORKS else {})
+    baseline = {"method": method}
+    if method in NETWORKS:
+        upstream = ROOT / "third_party" / SUBMODULES[method]
+        baseline.update(submodule=SUBMODULES[method], revision=git_revision(upstream))
+    record_run(target, args, None, {"checkpoint": path} if method in NETWORKS else {}, baseline=baseline)
     metrics = StereoMetrics()
     seconds = 0.0
     scored = count = 0
@@ -97,7 +104,7 @@ def run_one(method, args):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--methods", nargs="+", choices=["bm", "sgbm", *NETWORKS], default=["bm", "sgbm"])
+    parser.add_argument("--methods", nargs="+", choices=[*CLASSICAL, *NETWORKS], default=["bm", "sgbm"])
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--synthetic", action="store_true", help="8 px shift, also -8 with --bidirectional")
     source.add_argument("--manifest", type=Path, help="JSONL with left, right and optional disparity, mask")
@@ -112,9 +119,9 @@ def parse_args(argv=None):
     parser.add_argument("--max-width", type=int, help="Limit inference width and restore full-resolution disparity")
     parser.add_argument("--bidirectional", "--signed", action="store_true",
                         help="Signed d=x_left-x_right. Set --max-disp D for [-D,D) search")
-    parser.add_argument("--min-disp", type=int, help="OpenCV search and display minimum (default 0)")
-    parser.add_argument("--num-disp", type=int, help="OpenCV search and display width (default 128)")
-    parser.add_argument("--block-size", type=int, default=9, help="Odd OpenCV block size")
+    parser.add_argument("--min-disp", type=int, help="Classical search and display minimum (default 0)")
+    parser.add_argument("--num-disp", type=int, help="Classical search and display width (default 128)")
+    parser.add_argument("--block-size", type=int, default=9, help="Odd classical matching window size")
     parser.add_argument("--weights-dir", type=Path, default=DEFAULT_DIR)
     parser.add_argument("--custom-weights", action="store_true", help="Allow non-release weights with strict key checks")
     parser.add_argument("--device", default="cpu", help="Deep models only, e.g. cpu or cuda:0")
@@ -149,8 +156,7 @@ def parse_args(argv=None):
     return args
 
 
-def main():
-    args = parse_args()
+def run(args):
     args.output.mkdir(parents=True, exist_ok=False)
     print(f"Run directory: {args.output.resolve()}", flush=True)
     (args.output / "config.json").write_text(json.dumps(vars(args), default=str, indent=2), encoding="utf-8")
@@ -170,6 +176,10 @@ def main():
         writer = csv.DictWriter(stream, fieldnames=summaries[0].keys())
         writer.writeheader()
         writer.writerows(summaries)
+
+
+def main():
+    run(parse_args())
 
 
 if __name__ == "__main__":

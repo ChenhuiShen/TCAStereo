@@ -1,4 +1,4 @@
-"""Signed left-referenced cost volumes for the pinned IGEV and MoCha models."""
+"""Signed left-referenced cost volumes for the pinned stereo models."""
 
 from contextlib import contextmanager
 import sys

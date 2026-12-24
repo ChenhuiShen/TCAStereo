@@ -15,9 +15,9 @@ def file_hash(path):
     return digest.hexdigest()
 
 
-def git_revision():
+def git_revision(root=None):
     try:
-        root = Path(__file__).resolve().parents[1]
+        root = root or Path(__file__).resolve().parents[1]
         command = ["git", "-C", str(root)]
         commit = subprocess.check_output(command + ["rev-parse", "HEAD"], text=True,
                                          stderr=subprocess.DEVNULL).strip()
@@ -33,7 +33,7 @@ def module_counts(model):
             for name, module in model.named_children()}
 
 
-def record_run(folder, args, model, weights, training=None, *, inference_run_id=None):
+def record_run(folder, args, model, weights, training=None, *, inference_run_id=None, baseline=None):
     config = json.loads(json.dumps(vars(args), default=str))
     config_hash = sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     files = {k: file_hash(v) for k, v in weights.items() if v}
@@ -50,6 +50,8 @@ def record_run(folder, args, model, weights, training=None, *, inference_run_id=
                                           if prior is not None else None))
     info = dict(config=config, config_sha256=config_hash, sha256=files, git=git_revision(),
                 parameters=counts, training=training, architecture=architecture)
+    if baseline is not None:
+        info["baseline"] = baseline
     if inference_run_id is not None:
         info["inference_run_id"] = inference_run_id
     (folder / "run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")

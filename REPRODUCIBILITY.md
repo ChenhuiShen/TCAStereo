@@ -28,9 +28,14 @@ Inspect `out/demo_scores/summary.csv`, `scenes.csv` and `frames.csv`. All six me
 | RAFT-Stereo | [Pinned code](third_party/RAFT-Stereo), [Scene Flow](https://drive.google.com/file/d/1WqCGS2DikrBE8Ax0Z52pTtyCLvkt8lR5/view) | `checkpoints/baselines/raftstereo-sceneflow.pth` |
 | IGEV-Stereo | [Pinned code](third_party/IGEV), [Scene Flow](https://drive.google.com/file/d/16e9NR_RfzFdYT5mPaGwpjccplCi82C2e/view) | `checkpoints/baselines/sceneflow.pth` |
 | MoCha-Stereo | [Pinned code](third_party/MoCha-Stereo), [Scene Flow](https://github.com/ZYangChen/MoCha-Stereo/releases/tag/MoCha-Stereo-V1) | `checkpoints/baselines/mocha-stereo.pth` |
+| Selective-IGEV | [Pinned code](third_party/Selective-Stereo), [Scene Flow](https://drive.google.com/file/d/1N0VfCFcAwSEPeXdWcrSS0JlNa4xm2gIn/view) | `checkpoints/baselines/selective-igev.pth` |
+| IGEV++ | [Pinned code](third_party/IGEV-plusplus), [Scene Flow](https://drive.google.com/file/d/1n8tu7eoByY_Xpyox5XJnjJC_bGBM2r4M/view) | `checkpoints/baselines/igev-plusplus.pth` |
+| DLNR | [Pinned code](third_party/DLNR), [Scene Flow](https://github.com/David-Zhao-1997/High-frequency-Stereo-Matching-Network/releases/download/v1.0.0/DLNR_SceneFlow.pth) | `checkpoints/baselines/dlnr.pth` |
+| MC-Stereo | [Pinned code](third_party/MC-Stereo), [Scene Flow](https://drive.google.com/file/d/1jfPeAOvjmyMNNftl1cANQICtvLaYprli/view) | `checkpoints/baselines/mc-stereo.pth` |
+| Census and ZNCC | [Window matching](baselines/classical.py) | `python scripts/setup_baselines.py --backend opencv` requires no weights |
 | BM and SGBM | [OpenCV configuration](baselines/models.py) | `python scripts/setup_baselines.py --backend opencv` requires no weights |
 
-Both installers accept `cpu`, `cu126` and `cu128`. The deep baseline installer initializes all three [submodules](.gitmodules). Record `git rev-parse HEAD` and `git submodule status` with results. [Pinned baseline hashes](baselines/weights.py) and [prior hashes](scripts/setup_tca.py) are checked during download. Run `python -m baselines.weights --check-only` for offline verification. The synthetic fusion checkpoint has SHA-256 `7716a046ac3dd97aa7bf79200db8c3e96e085cf1a69946e3da95eb0562661f1e`. See [third-party notices](THIRD_PARTY_NOTICES.md).
+Both installers accept `cpu`, `cu126` and `cu128`. The deep baseline installer initializes seven [submodules](.gitmodules) by default. Select a subset with `--methods selective igevpp dlnr mcstereo` and pass the same selection to the offline weight check. Record `git rev-parse HEAD` and `git submodule status` with results. [Pinned baseline hashes](baselines/weights.py) and [prior hashes](scripts/setup_tca.py) are checked during download. Run `python -m baselines.weights --check-only` for offline verification. The synthetic fusion checkpoint has SHA-256 `7716a046ac3dd97aa7bf79200db8c3e96e085cf1a69946e3da95eb0562661f1e`. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Dataset files
 
@@ -102,7 +107,11 @@ In this code, bidirectional means a signed displacement at each **left** pixel. 
 | Method | Adaptation |
 | --- | --- |
 | TCAStereo | `--shining` selects [signed group correlation and regression](core/submodule.py). [Geometry](core/geometry.py) offsets the disparity lookup by the zero plane. |
-| IGEV-Stereo and MoCha-Stereo | [Signed cost adapter](baselines/signed.py) replaces the volume, initial expectation and recurrent sampler within each forward pass. At quarter resolution set `M = D / 4`. The 2M planes represent `d_low = -M, ..., M-1`. Plane `i` correlates left column `x` with right column `x - (i - M)`. Unmatched columns receive zeros. The initial estimate is the probability-weighted mean of these signed coordinates. Sampling uses `d_low + M` in the volume and `x - d_low` for all-pairs correlation. |
+| IGEV-Stereo, Selective-IGEV and MoCha-Stereo | [Signed cost adapter](baselines/signed.py) replaces the volume, initial expectation and recurrent sampler within each forward pass. At quarter resolution set `M = D / 4`. The 2M planes represent `d_low = -M, ..., M-1`. Plane `i` correlates left column `x` with right column `x - (i - M)`. Unmatched columns receive zeros. The initial estimate is the probability-weighted mean of these signed coordinates. Sampling uses `d_low + M` in the volume and `x - d_low` for all-pairs correlation. |
+| IGEV++ | [Three-range adapter](baselines/igev_plus.py) centers the short, medium and long volumes at disparity zero. Their bounds in pixels are min(D, 192), min(D, 384) and D. Small volumes are padded during 3D aggregation and cropped before softmax. Sampling corrects the origin separately for each resolution. |
+| MC-Stereo | [Multi-peak adapter](baselines/mc_stereo.py) uses a signed, single-group correlation volume. Top-k sampling stays in plane coordinates. The motion encoder input is multiplied by `192/(2D)` to retain its original scale. Subtract `D/4` before convex upsampling. |
+| DLNR | [Two-pass adapter](baselines/dlnr.py) predicts the original and horizontally reflected pairs. Restore the left grid and negate the reflected disparity. Choose the lower 5 × 5 mean RGB reprojection error per pixel among in-range matches. Use the smaller magnitude for ties or two invalid candidates. Timing includes both passes. |
+| Census and ZNCC | [Window matchers](baselines/classical.py) evaluate integer candidates in [−D, D). Both views need full window support. Textureless or tied matches are invalid. |
 | RAFT-Stereo | Its native correlation already spans each row. [The adapter](baselines/models.py) pads D columns before the left image and after the right image. The translated coordinates satisfy `d' = d + D`. Crop the offset columns and return `-flow_x - D`. RAFT retains its all-pairs range. |
 | BM and SGBM | Set `minDisparity = -D` and `numDisparities = 2D`. Convert fixed point by dividing by 16 and encode invalid matches as NaN. Ensure image width exceeds `2D + block_size`. |
 
@@ -119,7 +128,11 @@ The generated pair with a +8 px shift is followed by a −8 px pair. The followi
 | +8 | 8.000 | 8.000 | 7.996 | 7.997 | 8.022 |
 | −8 | −8.000 | −8.000 | −8.002 | −9.072 | −9.058 |
 
+For all 11 methods use `python -m baselines.check`. The [CPU check](baselines/signed_check_cpu.csv) uses six iterations, D = 32 and medians restricted to finite predictions on the valid reference region. The [checker](baselines/check.py) tests each sign independently. These diagnostics are separate from the five-seed R7 benchmark tables.
+
 ## Training and evaluation
+
+The [benchmark runner](baselines/benchmark.py) uses the same fixed manifest for inference and scoring. It records each method's source revision, checkpoint hash and arguments. Use [the dataset commands](baselines/README.md#3-按数据集运行推理和评测) for the Scene Flow, KITTI and SPECK3D presets. The public Scene Flow checkpoints give a single pretrained evaluation. To score fine-tuned runs, pass `--weights-dir checkpoints/baselines/seed0 --custom-weights` and select a new output directory per seed.
 
 The [protocol](results/r7/protocol.json) gives the paper settings and benchmark sizes. R7 reports AdamW on one RTX 4090D with betas (0.9, 0.999), weight decay 0.0001, batch size 4, 256 × 512 crops (height × width), 22 training iterations and 32 inference iterations. SceneFlow pretraining uses 400,000 steps from 0.0002 with polynomial decay. Fine-tuning uses 50,000 steps on KITTI or 80,000 on SPECK3D at 0.0001. The reference seeds are 0 through 4, with the final checkpoint from each run.
 
