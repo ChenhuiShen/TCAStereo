@@ -63,7 +63,7 @@ def _nested_get(mapping: Mapping[str, Any], *paths: str) -> Any:
 def _load_mapping(path: Path) -> Mapping[str, Any]:
     suffix = path.suffix.lower()
     if suffix == ".json":
-        with path.open("r", encoding="utf-8") as stream:
+        with path.open("r", encoding="utf-8-sig") as stream:
             value = json.load(stream)
         if not isinstance(value, Mapping):
             raise ValueError(f"{path} must contain a JSON object")
@@ -92,6 +92,7 @@ def _matrix_from_mapping(mapping: Mapping[str, Any]) -> Optional[np.ndarray]:
         mapping,
         "T_left_to_texture",
         "T_stereo_to_texture",
+        "T_texture_to_left",
         "T",
         "extrinsics.T",
         "rt.T",
@@ -140,10 +141,13 @@ def _load_transform(path: Path) -> Tuple[np.ndarray, Mapping[str, Any]]:
     return transform, metadata
 
 
-def _length_scale(mapping: Mapping[str, Any], fallback: str = "m") -> float:
-    unit = str(
-        _nested_get(mapping, "length_unit", "translation_unit", "units.length") or fallback
-    ).lower()
+def _length_scale(mapping: Mapping[str, Any], fallback: float = 1.0, *, translation: bool = False) -> float:
+    keys = ("translation_unit", "length_unit", "units.length") if translation else (
+        "length_unit", "units.length", "translation_unit")
+    value = _nested_get(mapping, *keys)
+    if value is None:
+        return fallback
+    unit = str(value).lower()
     if unit not in _UNIT_TO_METRES:
         raise ValueError(f"unsupported calibration length unit: {unit}")
     return _UNIT_TO_METRES[unit]
@@ -154,6 +158,8 @@ def _validate_intrinsics(name: str, matrix: np.ndarray) -> None:
         raise ValueError(f"{name} must be 3x3, got {matrix.shape}")
     if not np.isfinite(matrix).all() or matrix[0, 0] <= 0 or matrix[1, 1] <= 0:
         raise ValueError(f"{name} contains invalid focal lengths or non-finite values")
+    if not np.allclose(matrix[2], [0, 0, 1]) or np.linalg.matrix_rank(matrix) < 3:
+        raise ValueError(f"{name} must be an invertible pinhole matrix with last row [0, 0, 1]")
 
 
 def _validate_transform(transform: np.ndarray) -> None:
@@ -235,7 +241,7 @@ class CameraCalibration:
             value = value.to(device=device, dtype=dtype)
             return value.unsqueeze(0).expand(batch_size, *value.shape).contiguous()
 
-        return {
+        runtime = {
             "K_left": batched(K_left),
             "K_texture": batched(K_texture),
             "T_left_to_texture": batched(self.T_left_to_texture),
@@ -250,6 +256,10 @@ class CameraCalibration:
                 (batch_size,), self.disparity_sign, device=device, dtype=dtype
             ),
         }
+        for view, padding in (("left", left_padding), ("texture", texture_padding)):
+            if any(padding):
+                runtime[view + "_padding"] = batched(torch.as_tensor(padding))
+        return runtime
 
 
 def load_calibration(
@@ -295,8 +305,8 @@ def load_calibration(
     if baseline_value is None:
         raise ValueError("calibration must define the stereo baseline")
     baseline = float(np.asarray(baseline_value).reshape(-1)[0]) * global_scale
-    if baseline <= 0:
-        raise ValueError("stereo baseline must be positive")
+    if not np.isfinite(baseline) or baseline <= 0:
+        raise ValueError("stereo baseline must be finite and positive")
 
     rt_metadata: Mapping[str, Any] = mapping
     if left_view:
@@ -311,20 +321,30 @@ def load_calibration(
         if transform is None:
             raise ValueError("no RT found; provide rt_path or T/R/t in calibration")
 
-    rt_scale = _length_scale(rt_metadata, fallback=str(_nested_get(mapping, "length_unit") or "m"))
+    # An embedded RT can use a different unit from the stereo baseline.
+    translation_scale = _length_scale(mapping, fallback=global_scale, translation=True)
+    rt_scale = _length_scale(rt_metadata, fallback=translation_scale, translation=True)
     transform = transform.copy()
     transform[:3, 3] *= rt_scale
+    _validate_transform(transform)
+    reverse_key = "T_texture_to_left" in rt_metadata
+    forward_key = "T_left_to_texture" in rt_metadata or "T_stereo_to_texture" in rt_metadata
+    if not left_view and reverse_key and forward_key:
+        raise ValueError("Provide only one RT direction in each transform file")
+    named_direction = "texture_to_left" if reverse_key else "left_to_texture" if forward_key else None
     direction = str(
         rt_direction
         or _nested_get(rt_metadata, "direction", "rt_direction")
-        or _nested_get(mapping, "rt_direction")
+        or named_direction
+        or _nested_get(mapping, "rt_direction", "direction")
         or "left_to_texture"
     ).lower()
+    if left_view:
+        direction = "left_to_texture"
     if direction in {"texture_to_left", "rgb_to_left", "t_to_s"}:
         transform = np.linalg.inv(transform)
     elif direction not in {"left_to_texture", "left_to_rgb", "s_to_t"}:
         raise ValueError(f"unsupported RT direction: {direction}")
-    _validate_transform(transform)
 
     left_size = _as_size(
         _nested_get(mapping, "left_image_size", "left.image_size", "cameras.left.image_size")
@@ -341,9 +361,10 @@ def load_calibration(
     disparity_offset = float(
         _nested_get(mapping, "disparity_offset", "stereo.disparity_offset") or 0.0
     )
-    disparity_sign = float(
-        _nested_get(mapping, "disparity_sign", "stereo.disparity_sign") or 1.0
-    )
+    if not np.isfinite(disparity_offset):
+        raise ValueError("disparity_offset must be finite")
+    sign_value = _nested_get(mapping, "disparity_sign", "stereo.disparity_sign")
+    disparity_sign = 1.0 if sign_value is None else float(sign_value)
     if disparity_sign not in {-1.0, 1.0}:
         raise ValueError("disparity_sign must be +1 or -1")
 

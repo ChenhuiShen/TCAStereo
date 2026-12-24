@@ -32,6 +32,7 @@ class LBPStyleEncoder(nn.Module):
 
     @staticmethod
     def _normalize(value: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        value = torch.where(valid, value, 0.0)
         valid_float = valid.to(value.dtype)
         count = valid_float.sum(dim=(-2, -1), keepdim=True).clamp_min(1.0)
         mean = (value * valid_float).sum(dim=(-2, -1), keepdim=True) / count
@@ -97,6 +98,7 @@ class FusionIterationUnit(nn.Module):
             valid_prior = F.interpolate(
                 valid_prior.float(), size=disparity.shape[-2:], mode="nearest"
             ).bool()
+        valid_prior = valid_prior.bool() & torch.isfinite(aligned_depth)
         valid_disparity = torch.isfinite(disparity)
         encoder_valid = torch.cat([valid_prior, valid_disparity], dim=1)
         encoded = self.encoder(torch.cat([aligned_depth, disparity], dim=1), encoder_valid)
@@ -128,6 +130,7 @@ class DisparityFusionUnit(nn.Module):
     def forward(self, aligned_disp, disparity, stereo_residual, valid_prior):
         if aligned_disp is None:
             return stereo_residual, torch.ones_like(stereo_residual)
+        valid_prior = valid_prior.bool() & torch.isfinite(aligned_disp)
         prior = self.encoder(aligned_disp / self.bound, valid_prior, normalize=False)
         stereo = self.encoder(disparity / self.bound, torch.isfinite(disparity), normalize=False)
         weight = self.attention(torch.cat((prior, stereo), dim=1))

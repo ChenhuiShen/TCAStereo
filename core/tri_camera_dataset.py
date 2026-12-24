@@ -15,14 +15,8 @@ import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from core.tca.calibration import load_calibration
-from baselines.data import read_map, reference_map
-
-
-def _load_rgb(path: Path) -> np.ndarray:
-    image = np.asarray(Image.open(path))
-    if image.ndim == 2:
-        image = np.repeat(image[..., None], 3, axis=-1)
-    return image[..., :3].astype(np.uint8)
+from baselines.data import read_map, read_rgb, reference_map
+from core.tca.prior_cache import inspect_cache, merge_settings
 
 
 def _resolve(base: Path, value: Optional[str]) -> Optional[Path]:
@@ -59,14 +53,15 @@ class TriCameraDataset(Dataset):
         gt_scale: float = 1.0,
         prior_view: str = "texture",
         use_gam: bool = True,
+        training: bool = False,
     ) -> None:
         super().__init__()
         self.manifest_path = Path(manifest_path).expanduser().resolve()
         if not self.manifest_path.is_file():
             raise FileNotFoundError(self.manifest_path)
         self.base = self.manifest_path.parent
-        self.global_calibration = _resolve(self.base, calibration_path)
-        self.global_rt = _resolve(self.base, rt_path)
+        self.global_calibration = _resolve(Path.cwd(), calibration_path)
+        self.global_rt = _resolve(Path.cwd(), rt_path)
         self.rt_direction = rt_direction
         self.crop_size = None if crop_size is None else (int(crop_size[0]), int(crop_size[1]))
         self.texture_size = (
@@ -85,17 +80,28 @@ class TriCameraDataset(Dataset):
             raise ValueError("texture_size [height, width] must be positive")
 
         self.samples: List[Dict[str, Any]] = []
-        with self.manifest_path.open("r", encoding="utf-8") as stream:
+        self.cache_settings = None
+        with self.manifest_path.open("r", encoding="utf-8-sig") as stream:
             for line_number, line in enumerate(stream, start=1):
                 if not line.strip():
                     continue
                 sample = json.loads(line)
+                if not isinstance(sample, dict):
+                    raise ValueError(f"manifest line {line_number} must be a JSON object")
+                if training and sample.get("split", "train") != "train":
+                    raise ValueError(f"manifest line {line_number}: training requires split=train")
                 if not use_gam:
                     sample.pop("mono_depth", None)
-                    sample.pop("rt", None)
                 if self.left_view:
-                    sample["texture"] = sample["left"]
-                missing = {"left", "right", "texture", "disparity"} - set(sample)
+                    sample.pop("rt", None)
+                if sample.get("mono_depth"):
+                    source = _resolve(self.base, sample.get("left" if self.left_view else "texture"))
+                    settings = inspect_cache(_resolve(self.base, sample["mono_depth"]), prior_view,
+                                             source, sample.get("mono_view"), bool(sample.get("texture")))
+                    self.cache_settings = merge_settings(self.cache_settings, settings)
+                if self.left_view:
+                    sample["texture"] = sample.get("left")
+                missing = {k for k in ("left", "right", "texture", "disparity") if not sample.get(k)}
                 if missing:
                     raise ValueError(
                         f"manifest line {line_number} is missing {sorted(missing)}"
@@ -119,15 +125,15 @@ class TriCameraDataset(Dataset):
             "disparity": _resolve(self.base, sample["disparity"]),
             "mono_depth": _resolve(self.base, sample.get("mono_depth")),
             "calibration": calibration,
-            "rt": rt,
+            "rt": None if self.left_view else rt,
         }
 
     def __getitem__(self, index: int) -> Dict[str, Any]:
         sample = self.samples[index]
         paths = self._sample_paths(sample)
-        left = _load_rgb(paths["left"])
-        right = _load_rgb(paths["right"])
-        texture = left if self.left_view else _load_rgb(paths["texture"])
+        left = read_rgb(paths["left"])
+        right = read_rgb(paths["right"])
+        texture = left if self.left_view else read_rgb(paths["texture"])
         disparity, valid = reference_map(
             paths["disparity"], _resolve(self.base, sample.get("mask")),
             self.gt_scale, self.include_zero, self.gt_convention,

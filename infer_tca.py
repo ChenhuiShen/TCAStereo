@@ -8,6 +8,7 @@ import json
 import logging
 from pathlib import Path
 import time
+from uuid import uuid4
 from typing import List, Optional
 
 import numpy as np
@@ -17,9 +18,11 @@ import torch.nn.functional as F
 
 from core.TCAStereo import TCAStereo, add_fusion_options
 from core.tca.calibration import load_calibration
-from core.utils.frame_utils import readPFM, writePFM
+from baselines.data import read_map, read_rgb
+from core.tca.prior_cache import inspect_cache, merge_settings, prior_settings
+from core.utils.frame_utils import writePFM
 from core.utils.utils import InputPadder
-from scripts.run_record import record_run
+from scripts.run_record import file_hash, record_run
 
 
 def expand_images(pattern: Optional[str]) -> List[str]:
@@ -36,6 +39,8 @@ def expand_images(pattern: Optional[str]) -> List[str]:
 def collect_samples(args):
     """Resolve a JSONL list or an ordered group of globs before loading the model."""
     rows = []
+    args.cache_settings = None
+    args.demo_input = False
     if args.manifest:
         if any((args.left, args.right, args.texture, args.mono_depth)):
             raise ValueError("Choose either --manifest or image paths")
@@ -50,10 +55,17 @@ def collect_samples(args):
                        for key in ("left", "right", "texture", "mono_depth", "calibration", "rt")
                        if record.get(key)}
                 row["rt_direction"] = record.get("rt_direction")
+                row["mono_view"] = record.get("mono_view")
+                args.demo_input |= record.get("demo_only") is True
                 rows.append(row)
     else:
+        fields = ["left", "right"]
+        if args.use_gam:
+            fields.append("mono_depth")
+            if args.prior_view == "texture":
+                fields.append("texture")
         groups = {name: expand_images(getattr(args, name))
-                  for name in ("left", "right", "texture", "mono_depth")}
+                  for name in fields}
         count = len(groups["left"])
         if not count or len(groups["right"]) != count or any(
             paths and len(paths) != count for paths in groups.values()
@@ -67,14 +79,17 @@ def collect_samples(args):
         row["rt"] = row.get("rt") or args.rt
         row["rt_direction"] = args.rt_direction or row.get("rt_direction")
         required = ["left", "right", "calibration"]
+        declared_view = row.pop("mono_view", None)
+        has_third_image = bool(row.get("texture"))
         if not args.use_gam:
             for key in ("rt", "texture", "mono_depth"):
                 row.pop(key, None)
         elif args.prior_view == "left":
             row["texture"] = row.get("left")
             row.pop("rt", None)
-        else:
-            required.append("rt")
+        elif not row.get("rt"):
+            # load_calibration also accepts embedded extrinsics.
+            row.pop("rt", None)
         if args.use_gam and not row.get("mono_depth"):
             required.append("texture")
             if not args.depth_anything_checkpoint:
@@ -85,32 +100,53 @@ def collect_samples(args):
         for key, path in row.items():
             if key != "rt_direction" and not Path(path).is_file():
                 raise FileNotFoundError(f"Sample {index}, {key}: {path}")
+        if row.get("mono_depth"):
+            settings = inspect_cache(row["mono_depth"], args.prior_view, row.get("texture"),
+                                     declared_view, has_third_image)
+            args.cache_settings = merge_settings(args.cache_settings, settings)
     return rows
 
 
 def load_image(path: str, device: torch.device) -> torch.Tensor:
-    with Image.open(path) as source:
-        if source.mode.startswith(("I", "F")):
-            raise ValueError(f"Convert high-bit-depth input to 8-bit before inference: {path}")
-        image = np.array(source.convert("RGB"))
-    return torch.from_numpy(image).permute(2, 0, 1).float().unsqueeze(0).to(device)
+    return torch.from_numpy(read_rgb(path)).permute(2, 0, 1).float().unsqueeze(0).to(device)
 
 
 def load_mono_depth(path: str, device: torch.device) -> torch.Tensor:
-    suffix = Path(path).suffix.lower()
-    if suffix == ".npy":
-        value = np.load(path, allow_pickle=False)
-    elif suffix == ".pfm":
-        value = readPFM(path)
-        if isinstance(value, tuple):
-            value = value[0]
+    if Path(path).suffix.lower() == ".npy":
+        value = np.asarray(np.load(path, allow_pickle=False), dtype=np.float32)
+        if value.ndim > 2:
+            value = value.squeeze()
     else:
-        with Image.open(path) as image:
-            value = np.array(image, dtype=np.float32)
-    value = np.asarray(value, dtype=np.float32).squeeze()
+        value = read_map(Path(path))
     if value.ndim != 2 or not np.isfinite(value).any():
         raise ValueError(f"Expected a single-channel depth map with finite values: {path}")
     return torch.from_numpy(value.copy()).unsqueeze(0).unsqueeze(0).to(device)
+
+
+def validate_prior(model, checkpoint):
+    """Match model and cache identities, including runs initialized before metadata was available."""
+    args = model.args
+    if not args.use_gam:
+        return
+    trained = checkpoint.get("args") or {}
+    expected = checkpoint.get("prior_settings")
+    current = getattr(args, "cache_settings", None)
+    if model.depth_prior is not None:
+        online = prior_settings(model.depth_prior, file_hash(args.depth_anything_checkpoint))
+        current = merge_settings(current, online)
+    if expected and current:
+        merge_settings(expected, current)
+    elif current and trained.get("depth_anything_checkpoint"):
+        encoder = trained.get("depth_anything_encoder")
+        if encoder and encoder != current["encoder"]:
+            raise ValueError(f"Checkpoint uses --depth-anything-encoder {encoder}")
+        blocks = trained.get("prior_blocks")
+        if not blocks and model.depth_prior is not None:
+            blocks = model.depth_prior.default_blocks
+        if blocks and list(blocks) != list(current["blocks"]):
+            raise ValueError(f"Checkpoint uses --prior-blocks {' '.join(map(str, blocks))}")
+    if (args.gam_output == "auto" and not args.use_fiu and trained.get("gam_output") == "initialize"):
+        model.gam_output = "initialize"
 
 
 def load_checkpoint(model: torch.nn.Module, path: str) -> bool:
@@ -120,20 +156,17 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> bool:
         load_fusion(model, checkpoint)
         return True
     training_args = checkpoint.get("args") or {}
-    if getattr(model, "depth_prior", None) is not None:
-        trained_blocks = training_args.get("prior_blocks")
-        trained_encoder = training_args.get("depth_anything_encoder")
-        prior = model.depth_prior
-        if training_args.get("depth_anything_checkpoint"):
-            if trained_encoder and trained_encoder != prior.encoder:
-                raise ValueError(f"Checkpoint uses --depth-anything-encoder {trained_encoder}")
-            trained_blocks = trained_blocks or prior.default_blocks
-        if trained_blocks and list(trained_blocks) != list(prior.model.intermediate_layer_idx[prior.encoder]):
-            raise ValueError(f"Checkpoint uses --prior-blocks {' '.join(map(str, trained_blocks))}")
+    if isinstance(model, TCAStereo):
+        validate_prior(model, checkpoint)
+        for field in ("shining", "max_disp", "prior_view", "fixed_alignment"):
+            if field in training_args and training_args[field] != getattr(model.args, field):
+                logging.warning("Changed %s from training value %s to %s", field,
+                                training_args[field], getattr(model.args, field))
     model.training_record = dict(step=checkpoint.get("step"), seed=training_args.get("seed"),
                                  gam_output=training_args.get("gam_output"), gem_weights=training_args.get("gem_weights"),
                                  prior_blocks=training_args.get("prior_blocks"),
                                  architecture=training_args.get("architecture"),
+                                 prior_settings=checkpoint.get("prior_settings"),
                                  git=checkpoint.get("git"))
     state = checkpoint.get("model", checkpoint.get("state_dict", checkpoint))
     state = {key.removeprefix("module."): value for key, value in state.items()}
@@ -200,10 +233,12 @@ def run(args: argparse.Namespace) -> None:
     if args.depth_anything_checkpoint and not Path(args.depth_anything_checkpoint).is_file():
         raise FileNotFoundError(args.depth_anything_checkpoint)
     model = TCAStereo(args)
-    args.demo_only = load_checkpoint(model, args.checkpoint)
+    demo_weights = load_checkpoint(model, args.checkpoint)
+    args.demo_only = demo_weights or args.demo_input
     if args.demo_only:
-        logging.warning("Synthetic demo weights. Do not use for measurements or accuracy claims.")
-        if args.shining or args.max_disp != 192:
+        logging.warning("Synthetic demo inputs or weights. Use only for pipeline tests.")
+        if demo_weights and not getattr(model, "training_record", {}).get("step") and (
+                args.shining or args.max_disp != 192):
             raise ValueError("The demo uses nonnegative disparities. Pass --no-shining --max-disp 192")
     model.to(device).eval()
     torch.manual_seed(args.seed)
@@ -214,8 +249,9 @@ def run(args: argparse.Namespace) -> None:
 def run_samples(args, model, rows, device):
     output = Path(args.output_directory)
     output.mkdir(parents=True, exist_ok=True)
+    inference_id = uuid4().hex
     record_run(output, args, model, {"checkpoint": args.checkpoint, "prior": args.depth_anything_checkpoint},
-               getattr(model, "training_record", None))
+               getattr(model, "training_record", None), inference_run_id=inference_id)
     elapsed = []
     for index, row in enumerate(rows):
         left, right = (load_image(row[k], device) for k in ("left", "right"))
@@ -227,7 +263,9 @@ def run_samples(args, model, rows, device):
         mono_depth = texture = None
         if args.use_gam and row.get("mono_depth"):
             mono_depth = load_mono_depth(row["mono_depth"], device)
-            if row.get("texture"):
+            if args.prior_view == "left" and mono_depth.shape[-2:] != (h, w):
+                raise ValueError("Left-view prior must match the stereo grid")
+            if args.prior_view == "texture" and row.get("texture"):
                 with Image.open(row["texture"]) as image:
                     target = image.size[::-1]
                 if target != mono_depth.shape[-2:]:
@@ -241,8 +279,6 @@ def run_samples(args, model, rows, device):
         padder = InputPadder(left.shape, divis_by=32)
         left, right = padder.pad(left, right)
         if args.prior_view == "left" and args.use_gam and mono_depth is not None:
-            if texture_hw != (h, w):
-                raise ValueError("Left-view prior must match the stereo grid")
             mono_depth = F.pad(mono_depth, padder._pad, mode="replicate")
         runtime = calibration.runtime_dict(
             left_image_size=(w, h), texture_image_size=tuple(reversed(texture_hw)),
@@ -272,7 +308,7 @@ def run_samples(args, model, rows, device):
         save_visualization(output / f"{stem}_depth.png", depth, valid)
         Image.fromarray(valid.astype(np.uint8) * 255).save(output / f"{stem}_valid.png")
         source = {k: str(Path(v).resolve()) if k != "rt_direction" else v for k, v in row.items()}
-        diagnostics = dict(source, inference_seconds=elapsed[-1], valid_depth_fraction=float(valid.mean()),
+        diagnostics = dict(source, inference_run_id=inference_id, inference_seconds=elapsed[-1], valid_depth_fraction=float(valid.mean()),
                            demo_only=args.demo_only, checkpoint=str(args.checkpoint),
                            gam_output=result["gam_output"], gem_weights=model.gem_weights if model.use_gem else None)
         if args.use_gam:

@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader
 
 from scripts.run_record import file_hash, git_revision, record_run
 from core.TCAStereo import TCAStereo, add_fusion_options
+from core.tca.prior_cache import prior_settings
 from core.tri_camera_dataset import TriCameraDataset
 
 
@@ -82,6 +83,12 @@ def load_checkpoint(model: torch.nn.Module, path: str) -> None:
 
 def train(args: argparse.Namespace) -> None:
     device = torch.device(args.device)
+    if args.mixed_precision and device.type != "cuda":
+        raise ValueError("--mixed-precision requires CUDA")
+    if min(args.num_steps, args.batch_size, args.train_iters, args.save_frequency, args.log_frequency) < 1:
+        raise ValueError("Training steps, batch size, iterations and intervals must be positive")
+    if any(d < 32 or d % 32 for d in args.image_size):
+        raise ValueError("--image-size dimensions must be positive multiples of 32")
     if args.loss_protocol is None:
         args.loss_protocol = args.architecture
     dataset = TriCameraDataset(
@@ -97,7 +104,10 @@ def train(args: argparse.Namespace) -> None:
         gt_scale=args.gt_scale,
         prior_view=args.prior_view,
         use_gam=args.use_gam,
+        training=True,
     )
+    args.demo_only = any(sample.get("demo_only") is True for sample in dataset.samples)
+    args.cache_settings = dataset.cache_settings
     cached = [bool(sample.get("mono_depth")) for sample in dataset.samples]
     if args.use_gam and any(cached) and not all(cached):
         raise ValueError("Use one prior source per training run, either cached or online")
@@ -119,10 +129,18 @@ def train(args: argparse.Namespace) -> None:
     )
 
     # Restored full checkpoints include the frozen EfficientNet feature extractor.
-    args.pretrained_backbone = not args.restore_checkpoint
+    args.pretrained_backbone = not (args.restore_checkpoint or args.init_mocha)
+    if args.pretrained_backbone and not Path("pretrain/tf_efficientnetv2_l-d664b728.pth").is_file():
+        raise FileNotFoundError(
+            "Supply --restore-checkpoint, --init-mocha checkpoints/baselines/mocha-stereo.pth "
+            "or a local pretrain/tf_efficientnetv2_l-d664b728.pth backbone"
+        )
     model = TCAStereo(args).to(device)
     if args.restore_checkpoint:
         load_checkpoint(model, args.restore_checkpoint)
+    elif args.init_mocha:
+        from scripts.initialize_stereo import load_mocha_initialization
+        args.stereo_initialization = load_mocha_initialization(model, Path(args.init_mocha))
     model.train()
     model.freeze_bn()
     optimizer = torch.optim.AdamW(
@@ -136,14 +154,14 @@ def train(args: argparse.Namespace) -> None:
         optimizer,
         lambda step: max(0.0, 1.0 - step / float(args.num_steps)) ** 0.9,
     )
-    scaler = torch.cuda.amp.GradScaler(
-        enabled=args.mixed_precision and device.type == "cuda"
-    )
+    scaler = torch.amp.GradScaler("cuda", enabled=args.mixed_precision)
     output_directory = Path(args.output_directory)
     output_directory.mkdir(parents=True, exist_ok=True)
     revision = git_revision()
-    record_run(output_directory, args, model, {"initialization": args.restore_checkpoint,
-                                               "prior": args.depth_anything_checkpoint})
+    records = record_run(output_directory, args, model, {
+        "initialization": args.restore_checkpoint or args.init_mocha, "prior": args.depth_anything_checkpoint})
+    prior_spec = (prior_settings(model.depth_prior, records["sha256"]["prior"])
+                  if model.depth_prior is not None else args.cache_settings)
 
     step = 0
     while step < args.num_steps:
@@ -164,9 +182,7 @@ def train(args: argparse.Namespace) -> None:
                 mono_depth = mono_depth.to(device, non_blocking=True)
 
             optimizer.zero_grad(set_to_none=True)
-            with torch.cuda.amp.autocast(
-                enabled=args.mixed_precision and device.type == "cuda"
-            ):
+            with torch.autocast(device_type=device.type, enabled=args.mixed_precision):
                 initial, predictions = model(
                     left,
                     right,
@@ -204,8 +220,11 @@ def train(args: argparse.Namespace) -> None:
                 )
             if step % args.save_frequency == 0 or step == args.num_steps:
                 destination = output_directory / f"tca_step_{step:07d}.pth"
+                # The frozen prior is supplied separately and identified by its checksum.
+                state = {k: v for k, v in model.state_dict().items() if not k.startswith("depth_prior.")}
                 torch.save(
-                    {"model": model.state_dict(), "step": step, "args": vars(args), "git": revision},
+                    {"model": state, "step": step, "args": vars(args), "git": revision,
+                     "prior_settings": prior_spec, "demo_only": args.demo_only},
                     destination,
                 )
                 record = dict(step=step, seed=args.seed, checkpoint=destination.name,
@@ -231,7 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--depth-anything-encoder", default="vitl", choices=["vits", "vitb", "vitl", "vitg"]
     )
     parser.add_argument("--depth-anything-input-size", type=int, default=518)
-    parser.add_argument("--restore-checkpoint")
+    initialization = parser.add_mutually_exclusive_group()
+    initialization.add_argument("--restore-checkpoint")
+    initialization.add_argument("--init-mocha", help="Initialize shared stereo layers from verified Scene Flow weights")
     parser.add_argument("--output-directory", default="checkpoints/tca")
     parser.add_argument("--device", default="cuda")
 

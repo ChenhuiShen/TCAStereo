@@ -33,7 +33,7 @@ def module_counts(model):
             for name, module in model.named_children()}
 
 
-def record_run(folder, args, model, weights, training=None):
+def record_run(folder, args, model, weights, training=None, *, inference_run_id=None):
     config = json.loads(json.dumps(vars(args), default=str))
     config_hash = sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     files = {k: file_hash(v) for k, v in weights.items() if v}
@@ -50,7 +50,10 @@ def record_run(folder, args, model, weights, training=None):
                                           if prior is not None else None))
     info = dict(config=config, config_sha256=config_hash, sha256=files, git=git_revision(),
                 parameters=counts, training=training, architecture=architecture)
+    if inference_run_id is not None:
+        info["inference_run_id"] = inference_run_id
     (folder / "run.json").write_text(json.dumps(info, indent=2, allow_nan=False), encoding="utf-8")
+    return info
 
 
 if __name__ == "__main__":

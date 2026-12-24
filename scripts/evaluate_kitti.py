@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from scripts.evaluate import predictions, read_jsonl
+from scripts.evaluate import check_prediction_paths, predictions, read_jsonl
 from scripts.verify_r7 import DATA
 
 
@@ -44,6 +44,9 @@ def frame_counts(pred, noc, all_gt, foreground=None):
     valid = np.isfinite(all_gt) & (all_gt > 0)
     if not valid.any() or (n_valid & ~valid).any():
         raise ValueError("Expected valid GT and a non-occluded subset")
+    # A PNG and a floating point export can differ by one quantization step.
+    if np.any(np.abs(noc[n_valid] - all_gt[n_valid]) > 1.0 / 256):
+        raise ValueError("Non-occluded and all GT values disagree on the shared domain")
     if not np.isfinite(pred[valid]).all():
         raise ValueError("Expected finite predictions at every valid GT pixel")
 
@@ -79,18 +82,20 @@ def evaluate_kitti(year, manifest, prediction_dir=None, paper_counts=False):
     for row in rows:
         if row.get("split") != "val" or not all(isinstance(row.get(k), str) and row[k].strip() for k in fields):
             raise ValueError(f"Each validation row requires split=val and {', '.join(fields)}")
+        if row.get("demo_only"):
+            raise ValueError("Select labeled KITTI validation pairs for evaluation")
         if prediction_dir and "prediction" in row:
             raise ValueError("Choose either --predictions or per-row prediction paths")
     root = manifest.parent
     paths = (list(predictions(prediction_dir, rows, manifest, allow_demo=False)) if prediction_dir
              else [root / r["prediction"] for r in rows])
-    for key in ("id", "gt_all", "gt_noc", "prediction"):
-        if key == "id":
-            values = [r["id"].strip() for r in rows]
-        else:
-            values = [p.resolve() for p in (paths if key == "prediction" else [root / r[key] for r in rows])]
-        if len(set(values)) != len(rows):
+    if len({r["id"].strip() for r in rows}) != len(rows):
+        raise ValueError("Duplicate id in validation list")
+    for key in ("gt_all", "gt_noc"):
+        if len({(root / r[key]).resolve() for r in rows}) != len(rows):
             raise ValueError(f"Duplicate {key} in validation list")
+    labels = ("gt_all", "gt_noc", "foreground") if year == 2015 else ("gt_all", "gt_noc")
+    check_prediction_paths({f"KITTI-{year}": paths}, (root / r[k] for r in rows for k in labels))
 
     totals = Counter()
     frames = []

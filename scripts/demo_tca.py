@@ -53,7 +53,8 @@ def prepare(folder):
     rt = dict(R=np.eye(3).tolist(), t=[-25, 0, 0], translation_unit="mm", direction="left_to_texture")
     for name, value in (("calibration", calibration), ("rt", rt)):
         (folder / f"{name}.json").write_text(json.dumps(value, indent=2), encoding="utf-8")
-    record = dict(scene_id="synthetic_2026", left="left.png", right="right.png", texture="texture.png", mono_depth="prior.npy",
+    record = dict(scene_id="synthetic_2026", demo_only=True, mono_view="texture",
+                  left="left.png", right="right.png", texture="texture.png", mono_depth="prior.npy",
                   calibration="calibration.json", rt="rt.json", disparity="gt.npy")
     manifest = folder / "demo.jsonl"
     manifest.write_text(json.dumps(record) + "\n", encoding="utf-8")

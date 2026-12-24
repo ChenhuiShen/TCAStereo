@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Dict, Mapping, Optional, Tuple
 
 import torch
@@ -41,9 +42,17 @@ def _as_batch_tensor(
             raise KeyError(f"calibration is missing {key}")
         value = torch.tensor(default)
     value = torch.as_tensor(value, device=device, dtype=dtype)
-    if value.ndim == 0:
-        value = value.repeat(batch)
-    elif value.shape[0] == 1 and batch > 1:
+    matrix_size = {"K_left": 3, "K_texture": 3, "T_left_to_texture": 4}.get(key)
+    if matrix_size is not None:
+        if value.ndim == 2:
+            value = value.unsqueeze(0)
+        if value.ndim != 3 or value.shape[1:] != (matrix_size, matrix_size):
+            raise ValueError(f"calibration {key} requires {matrix_size}x{matrix_size} matrices")
+    elif value.ndim == 0:
+        value = value.reshape(1)
+    elif any(n != 1 for n in value.shape[1:]):
+        raise ValueError(f"calibration {key} requires one scalar per sample")
+    if value.shape[0] == 1 and batch > 1:
         value = value.expand(batch, *value.shape[1:])
     if value.shape[0] != batch:
         raise ValueError(f"calibration {key} batch {value.shape[0]} != image batch {batch}")
@@ -89,7 +98,13 @@ class GlobalAlignmentModule(nn.Module):
             raise ValueError("Left-view and fixed alignment require the R7 model")
         if r7 and (self.min_points < 2 or self.ransac_iterations < 1):
             raise ValueError("R7 requires two or more points and positive RANSAC iterations")
-        if fixed_alignment is not None and not torch.isfinite(torch.as_tensor(fixed_alignment)).all():
+        if not math.isfinite(self.ransac_threshold) or self.ransac_threshold < 0:
+            raise ValueError("RANSAC threshold must be finite and nonnegative")
+        if self.max_points < self.min_points:
+            raise ValueError("max_points must be at least min_points")
+        if fixed_alignment is not None and (
+            len(fixed_alignment) != 2 or not torch.isfinite(torch.as_tensor(fixed_alignment)).all()
+        ):
             raise ValueError("Fixed alignment requires finite scale and bias")
         self.hole_fill_iterations = 0 if r7 else int(hole_fill_iterations)
 
@@ -168,13 +183,18 @@ class GlobalAlignmentModule(nn.Module):
             & (depth_flat[:, 0] < self.max_depth)
         )
         for batch_index in range(batch):
-            u_round = torch.round(u[batch_index]).long()
-            v_round = torch.round(v[batch_index]).long()
+            # R7 follows the reference rasterizer. Legacy checkpoints used
+            # ties-to-even inside the image. Both use half-open image bounds.
+            x, y = u[batch_index], v[batch_index]
+            u_round = (torch.floor(x + 0.5) if self.r7 else torch.round(x)).long()
+            v_round = (torch.floor(y + 0.5) if self.r7 else torch.round(y)).long()
             valid = (
                 source_valid[batch_index]
                 & torch.isfinite(z_target[batch_index])
                 & (z_target[batch_index] > self.min_depth)
                 & (z_target[batch_index] < self.max_depth)
+                & (x >= -0.5) & (x < target_w - 0.5)
+                & (y >= -0.5) & (y < target_h - 0.5)
                 & (u_round >= 0)
                 & (u_round < target_w)
                 & (v_round >= 0)
@@ -194,7 +214,9 @@ class GlobalAlignmentModule(nn.Module):
         x_mean = x.mean()
         y_mean = y.mean()
         variance = (x - x_mean).square().sum()
-        if variance <= torch.finfo(x.dtype).eps:
+        # RANSAC already screens near-identical pairs in cue units. The
+        # sum of squared deviations can be well below eps for a valid fit.
+        if variance == 0:
             return x.new_zeros(()), y_mean
         alpha = ((x - x_mean) * (y - y_mean)).sum() / variance
         beta = y_mean - alpha * x_mean
@@ -300,6 +322,15 @@ class GlobalAlignmentModule(nn.Module):
             calibration, "disparity_sign", batch, device, torch.float32, default=1.0
         ).reshape(batch, 1, 1, 1)
 
+        def unpadded(view, full_hw, hw):
+            # Projection uses scaled integer pixel centers, as in _scale_intrinsics_batch.
+            padding = torch.as_tensor(calibration[view + "_padding"], device=device).reshape(-1, 4)
+            left, right, top, bottom = padding.expand(batch, 4).reshape(batch, 4, 1, 1).unbind(1)
+            y = torch.arange(hw[0], device=device)[:, None] * (full_hw[0] / hw[0])
+            x = torch.arange(hw[1], device=device) * (full_hw[1] / hw[1])
+            return ((left <= x) & (x < full_hw[1] - right)
+                    & (top <= y) & (y < full_hw[0] - bottom)).unsqueeze(1)
+
         K_left_low = self._scale_intrinsics_batch(
             K_left, stereo_image_hw, (low_h, low_w)
         )
@@ -315,10 +346,15 @@ class GlobalAlignmentModule(nn.Module):
         valid_disparity &= (
             (stereo_depth_left > self.min_depth) & (stereo_depth_left < self.max_depth)
         )
+        left_mask = None
+        if "left_padding" in calibration:
+            left_mask = unpadded("left", stereo_image_hw, (low_h, low_w))
+            valid_disparity &= left_mask
         stereo_depth_left = torch.where(
             valid_disparity, stereo_depth_left, torch.zeros_like(stereo_depth_left)
         )
 
+        texture_mask = None
         if self.prior_view == "left":
             mono_depth = F.interpolate(mono_depth, size=(low_h, low_w), mode="bilinear", align_corners=False)
             stereo_depth_texture, stereo_valid_texture = stereo_depth_left, valid_disparity
@@ -328,6 +364,12 @@ class GlobalAlignmentModule(nn.Module):
             stereo_depth_texture, stereo_valid_texture = self._project_depth(
                 stereo_depth_left, K_left_low, transform, K_texture, (texture_h, texture_w)
             )
+
+            if "texture_padding" in calibration:
+                texture_hw = (texture_h, texture_w)
+                texture_mask = unpadded("texture", texture_hw, texture_hw)
+                stereo_valid_texture &= texture_mask
+                stereo_depth_texture = stereo_depth_texture.masked_fill(~stereo_valid_texture, 0)
 
         support = stereo_valid_texture & torch.isfinite(mono_depth)
         if self.r7:
@@ -363,6 +405,8 @@ class GlobalAlignmentModule(nn.Module):
         )
         if self.r7:
             valid_texture &= support
+        elif texture_mask is not None:
+            valid_texture &= texture_mask
         aligned_texture = torch.where(
             valid_texture, aligned_texture, torch.zeros_like(aligned_texture)
         )
@@ -379,6 +423,10 @@ class GlobalAlignmentModule(nn.Module):
             aligned_left, valid_left = self._fill_small_holes(
                 aligned_left, valid_left, self.hole_fill_iterations
             )
+
+        if left_mask is not None:
+            valid_left = valid_left & left_mask
+            aligned_left = aligned_left.masked_fill(~valid_left, 0)
 
         aligned_disparity = offset_low + sign * focal_x * baseline / aligned_left.clamp_min(self.min_depth)
         aligned_disparity = torch.where(valid_left, aligned_disparity, 0.0)

@@ -124,7 +124,7 @@ class TCAStereo(SpeckleStereo):
         del flow_init  # Kept in the public signature for base-model compatibility.
         if (self.use_gam or self.use_fiu) and calibration is None:
             raise ValueError("TCAStereo requires intrinsics and an external RT")
-        if self.prior_view == "left" and texture_image is None:
+        if self.prior_view == "left":
             texture_image = image1
         if self.use_gam and mono_depth is None:
             if texture_image is None:
@@ -226,7 +226,10 @@ class TCAStereo(SpeckleStereo):
         net_cell = net_list
 
         for iteration in range(iters):
-            disp = disp.detach()
+            # R7 supervises the iterates, with no separate loss on P0.
+            # Keep the first update connected to the disparity classifier.
+            if iteration or not self.r7:
+                disp = disp.detach()
             geo_feature = geo_fn(disp, coords)
             with autocast(enabled=self.args.mixed_precision):
                 levels = self.args.n_gru_layers

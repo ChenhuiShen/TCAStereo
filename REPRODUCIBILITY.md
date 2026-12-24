@@ -22,7 +22,7 @@ Inspect `out/demo_scores/summary.csv`, `scenes.csv` and `frames.csv`. All six me
 
 | Component | Implementation and weight source | How to obtain it |
 | --- | --- | --- |
-| TCAStereo | [Network](core/TCAStereo.py), [backbone](core/Speckle_Stereo.py), [GEM](core/tca/gem.py), [GAM](core/tca/gam.py), [FIU](core/tca/fiu.py) | Use [train_tca.py](train_tca.py) with a full compatible stereo initialization. The example below saves the final checkpoint at step 80,000. |
+| TCAStereo | [Network](core/TCAStereo.py), [backbone](core/Speckle_Stereo.py), [GEM](core/tca/gem.py), [GAM](core/tca/gam.py), [FIU](core/tca/fiu.py) | Use [train_tca.py](train_tca.py) with a compatible local checkpoint or the [MoCha-Stereo initializer](scripts/initialize_stereo.py). The example below saves the final checkpoint at step 80,000. |
 | Demonstration | [GEM and FIU weights](weights/tca_synthetic_demo.pth), [conversion](core/tca/demo_weights.py), [synthetic training](scripts/demo_tca.py) | `--demo` assembles `checkpoints/tca/tca_synthetic_demo_full.pth` from MoCha-Stereo and eight synthetic training steps. See [exact demo settings](INFERENCE.md). |
 | Frozen RGB prior | [Adapter](core/tca/depth_anything.py), [official source](third_party/Depth-Anything-V2), [ViT-L weights](https://huggingface.co/depth-anything/Depth-Anything-V2-Large) | `python scripts/setup_tca.py --backend cu128 --encoder vitl` installs `checkpoints/depth_anything_v2/depth_anything_v2_vitl.pth`. ViT-S is used for the CPU example. |
 | RAFT-Stereo | [Pinned code](third_party/RAFT-Stereo), [Scene Flow](https://drive.google.com/file/d/1WqCGS2DikrBE8Ax0Z52pTtyCLvkt8lR5/view) | `checkpoints/baselines/raftstereo-sceneflow.pth` |
@@ -38,7 +38,7 @@ Both installers accept `cpu`, `cu126` and `cu128`. The deep baseline installer i
 
 Section 4.1 describes synchronized IR stereo and RGB captures under nine speckle patterns. The reference geometry was obtained by laser scanning and marker registration, projected into the image plane and checked for consistency with SGM. Scanner registration and the inter-camera RT used at inference have different coordinate frames.
 
-Prepare a UTF-8 `data/index.jsonl` with one synchronized sample per line. Start from [two illustrative rows](configs/speck3d.index.example.jsonl). Replace every example path and identifier with an actual local record. Paths are relative to the index. Absolute paths also work.
+Prepare a UTF-8 `data/index.jsonl` with one synchronized sample per line. Start from [two illustrative rows](configs/speck3d.index.example.jsonl). Replace every example path and identifier with an actual local record. Paths in each index or manifest are relative to that file. Absolute paths also work. Global CLI paths such as `--calibration` and `--rt` resolve from the working directory.
 
 | Field | Contract |
 | --- | --- |
@@ -48,7 +48,20 @@ Prepare a UTF-8 `data/index.jsonl` with one synchronized sample per line. Start 
 | `disparity` | Single-channel left-grid GT in pixels. Use float32 NPY or PFM to preserve negative values. Convert scaled or offset encodings to signed pixel units before training. |
 | `mask` | Optional single-channel validity mask, same size as GT. Finite values greater than zero mark valid measurements. |
 | `calibration`, `rt` | Per-rig or per-frame files, shared paths allowed. `rt_direction` is an optional explicit direction override. |
-| `mono_depth` | Optional cached relative prior on the texture grid. Omit it for online inference and end-to-end timing. Keep training batches uniform with respect to the presence of caches. |
+| `mono_depth` | Optional cached relative prior on the texture grid. Omit it for online inference and end-to-end timing. Choose one prior source for the whole training run. |
+| `mono_view` | Optional `texture` or `left` declaration for the cached prior. See [offline priors](#offline-priors). |
+
+### Offline priors
+
+Run [cache_depth_prior.py](cache_depth_prior.py) once per view and scene. This example uses the frozen public ViT-S encoder. Add `--prior-blocks 0 1 2 3` to generate a four-block cache for a model trained with those outputs.
+
+```powershell
+python cache_depth_prior.py --images "data/S01/rgb/*.png" --prior-view texture --encoder vits --checkpoint checkpoints/depth_anything_v2/depth_anything_v2_vits.pth --device cpu --output-directory cache/S01/rgb
+```
+
+For `001.png`, reference `001_depth_anything_v2.npy` in `mono_depth`. Keep the adjacent `.npy.json` with it. The metadata records camera view, encoder, block indices, input size and SHA-256 hashes of the checkpoint, source image and cache. The reader checks the source hash when an image is provided. The writer refuses duplicate stems or existing output names. Use a fresh folder if you change settings.
+
+For native left-view alignment, generate the cache from the left image with `--prior-view left`. The map must match the full unpadded left grid. A legacy file without a sidecar can use `"mono_view":"left"` in the manifest. This declaration is required when the same record also names a third-camera image. An untagged legacy map has no automatic encoder or source check. The direct tensor API expects RGB in the range 0–255. When calling the depth adapter with values already in 0–1, use `pixel_scale=1`.
 
 ## Scene split
 
@@ -60,7 +73,7 @@ See the [dataset split table](README.md#dataset-splits), [CSV](results/r7/datase
 | Held-out test | 21 | 3,230 |
 | Total retained | 196 | 26,048 |
 
-Keep all views of the same scene together. Reserve the 21 test scenes for final evaluation. The filename `val.jsonl` is the loader alias for this held-out split. [The splitter](scripts/split_speck3d.py) validates labels, scene separation, repeated stereo and GT file paths, existence of referenced files, calibration and RT. It rebases paths and writes `train.jsonl`, `val.jsonl` and `scenes.json` with per-scene counts, assignment source and input hash. The optional count check compares both scene and frame totals. `scenes.json` also records per-pattern pair totals and scene membership when `pattern_id` is supplied. The [screening table](results/r7/03_screening.csv) accounts for the 3,518 test candidates separately.
+Keep all views of the same scene together. When a manifest includes `split`, training accepts only `train` rows. Reserve the 21 test scenes for final evaluation. The filename `val.jsonl` is the loader alias for this held-out split. [The splitter](scripts/split_speck3d.py) validates labels, scene separation, repeated stereo and GT file paths, existence of referenced files, calibration and RT. It rebases paths and writes `train.jsonl`, `val.jsonl` and `scenes.json` with per-scene counts, assignment source and input hash. The optional count check compares both scene and frame totals. `scenes.json` also records per-pattern pair totals and scene membership when `pattern_id` is supplied. The [screening table](results/r7/03_screening.csv) accounts for the 3,518 test candidates separately.
 
 ```powershell
 .\.venv-tca\Scripts\python.exe -m scripts.split_speck3d --index data/index.jsonl --output data/splits --paper-counts
@@ -119,7 +132,7 @@ The [protocol](results/r7/protocol.json) gives the paper settings and benchmark 
 - The aligned depth converts back to disparity using the scaled focal length and offset. Both disparity inputs to the shared FIU encoder are divided by `D/4` at quarter resolution. The sigmoid gate multiplies the signed residual and equals one outside support. The default `--no-use-fiu` path records GAM outputs as diagnostics and uses the stereo residual directly. Use `--bypass-gate` for the E/H fixed-weight comparison.
 - For the native left prior use `--architecture r7 --prior-view left` with a calibrated `K_left`, `baseline`, image size and disparity offset. This branch fits left-view axial depth directly. Use a left-grid cache or the native left image. The stereo crop and padding apply to the prior as well.
 - `--fixed-alignment ALPHA BETA` uses coefficients estimated on training data and held constant for evaluation. For online RGB attenuation, set `--rgb-factor` to 1, 0.75, 0.5, 0.25 or 0 and use separate directories. Each frame records projection coverage, fit support, RANSAC consensus and the last gate mean.
-- `--loss-protocol r7` averages over the finite reference mask including signed disparities, uses smooth L1 on the final result and adds the mean absolute error of every upsampled iterate with weight `0.9^(n-i)`. The last iterate enters both terms. `--loss-protocol legacy` selects the original initialization and sequence loss.
+- `--loss-protocol r7` averages over the finite reference mask including signed disparities, uses smooth L1 on the final result and adds the mean absolute error of every upsampled iterate with weight `0.9^(n-i)`. The last iterate enters both terms. In the R7 path the first recurrent update carries gradients to the initial disparity classifier. Later lookups detach their disparity inputs, and fitted GAM coefficients stay detached. `--loss-protocol legacy` selects the original initialization and sequence loss.
 
 ### Fusion controls
 
@@ -134,12 +147,18 @@ Use `--architecture r7` on both [training](train_tca.py) and [inference](infer_t
 | GAM and FIU | `--gam-output gate` | Starts at P0 and gates each residual using the current and aligned disparities. |
 | Fixed gate, inference only | `--gam-output gate --bypass-gate` | Loads the same weights and runs FIU with its output gate set to one, as in the E/H control. |
 
-GEM defaults to enabled. Add `--no-use-gem` to either GAM-only control to isolate GAM from GEM. With `--gam-output auto`, the resolved route is `gate` with FIU, `diagnostic` with GAM alone and `off` with both disabled. With GAM off, supply the stereo images, calibration and training labels as applicable. With GAM on, supply the matching prior view and its geometry. The [control tests](tests/test_fusion_controls.py) vary the prior and support to check which paths change the final disparity.
+GEM defaults to enabled. Add `--no-use-gem` to either GAM-only control to isolate GAM from GEM. With `--gam-output auto`, inference restores `initialize` for a checkpoint trained with that route when GAM is on and FIU is off. Otherwise the resolved route is `gate` with FIU, `diagnostic` with GAM alone and `off` with both disabled. With GAM off, supply the stereo images, calibration and training labels as applicable. With GAM on, supply the matching prior view and its geometry. The [control tests](tests/test_fusion_controls.py) vary the prior and support to check which paths change the final disparity.
 
 - **GEM.** Use `--gem-weights real` for four real maps on the nonredundant rFFT grid. The [implementation](core/tca/gem.py) ties opposite vertical frequencies on the DC and horizontal Nyquist columns. Both modes use a 3 × 3 Gaussian with σ = 1. The default `complex` mode keeps the real and imaginary checkpoint tensors. Match the weight layout at inference.
 - **ViT and DPT.** The [adapter](core/tca/depth_anything.py) loads the complete prior checkpoint before selecting a prefix. `--prior-blocks 0 1 2 3` reads four zero-based intermediate outputs and retains all transformer blocks up to the last index. DPT resizes, projects and refines these features internally. GAM receives the resulting single-channel cue. FIU receives the projected disparity and support. See [active ViT counts](results/reference_impl/README.md#active-vit-parameters) and [DPT tensor shapes](results/reference_impl/README.md#from-the-prior-to-the-recurrent-update). For an offline prior set the block selection when running [cache_depth_prior.py](cache_depth_prior.py) and pass `mono_depth` in the manifest.
 - **Stereo stages.** The default EfficientNetV2 stages use 4, 7, 7, 10, 19 and 25 blocks. `--stereo-repeats 1 1 1 1 1 1` retains the first block in each stage for a shorter model. Training can initialize retained layers from a full stereo checkpoint. Use the matching stage counts and trained weights at inference.
 - **Audit trail.** Each `run.json` records the resolved route, GEM layout, stereo stages and online prior blocks. Training writes the step, seed, filename, SHA-256 and final-step flag to `checkpoints.jsonl`. For GAM runs, `*_alignment.json` includes `gam_initialization_changed_pixels` on the quarter-resolution grid. The multi-run scorer compares recorded model settings and online prior hashes within each method before averaging across seeds.
+
+### Training initialization
+
+Run `python -m baselines.weights --methods mocha` for the checksum-verified Scene Flow checkpoint. For a new run, use `--init-mocha checkpoints/baselines/mocha-stereo.pth` in place of `--restore-checkpoint checkpoints/stereo_pretrain.pth` below. The [transfer code](scripts/initialize_stereo.py) checks every target tensor in the retained stereo layers. At the three MCCV scales it sums the original left and right input kernels to initialize a single-view filter. The R7 ConvGRU, context gates and fusion layers start from the local initialization. The transfer record in `run.json` lists the source hash, transferred tensor count, frozen parameter count and fresh modules.
+
+Use a separate output directory for each seed. Checkpoints save the stereo and enabled fusion weights with the prior's identity. Supply the matching frozen prior or its cached predictions at inference. Synthetic demo rows carry `demo_only` through training and scoring.
 
 ### One SPECK3D run
 
@@ -156,7 +175,7 @@ Place the corresponding fine-tuned baseline at `checkpoints/baselines/seed0/moch
 
 ### Scoring and run records
 
-[Scoring](scripts/evaluate.py) checks order, frame counts and matching paths. Each frame is scored at reference resolution including values beyond the search range. Padding is removed before saving predictions. The baseline runner restores disparity using the original-to-inference width ratio.
+[Scoring](scripts/evaluate.py) checks order, frame counts and matching paths. The inference run ID links each frame to its run. Use separate directories for baseline and TCAStereo outputs, with a unique prediction file distinct from the GT and mask for each frame. Each frame is scored at reference resolution including values beyond the search range. Padding is removed before saving predictions. The baseline runner restores disparity using the original-to-inference width ratio.
 
 - `--strict` requires finite predictions on every reference-valid pixel. EPE divides summed absolute error by the number of scored pixels. Bad1, Bad2 and Bad3 count strict threshold exceedances over all valid reference pixels. In coverage reporting mode, nonfinite predictions count as Bad failures and EPE uses finite predictions. Each domain records its coverage.
 - B-EPE uses the union of **both endpoints** of finite, reference-valid horizontal or vertical neighbors with a disparity jump strictly greater than 3 px. Each boundary pixel counts once. Masks are undilated. Empty boundary frames contribute zero pixels and zero error to the pooled totals, with a blank frame score and an explicit count.

@@ -29,28 +29,55 @@ def write_table(path, rows):
 def predictions(directory, rows, manifest, allow_demo):
     """Check input provenance to catch reordered or stale output directories."""
     report = directory / "frames.jsonl"
+    alignments = list(directory.glob("*_alignment.json"))
+    run_file = directory / "run.json"
+    run = json.loads(run_file.read_text(encoding="utf-8")) if run_file.is_file() else {}
+    inference_id = run.get("inference_run_id")
+    demo = run.get("demo_only") or run.get("config", {}).get("demo_only")
     if report.is_file():
+        if alignments or inference_id:
+            raise ValueError(f"{directory}: ambiguous baseline and TCAStereo records")
         entries = read_jsonl(report)
         if len(entries) != len(rows):
             raise ValueError(f"{directory}: prediction count differs from manifest")
     else:
-        if len(list(directory.glob("*_alignment.json"))) != len(rows):
+        if len(alignments) != len(rows):
             raise ValueError(f"{directory}: expected one TCAStereo report per frame")
         entries = None
     for i, row in enumerate(rows):
         if entries is None:
-            stem = f"{i:06d}_{Path(row['left']).stem}"
+            name = Path(row["left"]).stem
+            stem = f"{i:06d}_{name}"
+            # A single --left/--right inference skips the manifest index.
+            if len(rows) == 1 and alignments[0].name == f"{name}_alignment.json":
+                stem = name
             entry = json.loads((directory / f"{stem}_alignment.json").read_text(encoding="utf-8"))
-            if entry.get("demo_only") and not allow_demo:
-                raise ValueError("Synthetic weights detected. Use --allow-demo only for pipeline checks")
+            if entry.get("inference_run_id") != inference_id:
+                raise ValueError(f"{directory}: frame {i} inference run ID mismatch")
             path = directory / f"{stem}_disparity.npy"
         else:
             entry = entries[i]
             path = directory / entry["output"]
+        if (demo or entry.get("demo_only") or row.get("demo_only")) and not allow_demo:
+            raise ValueError("Synthetic input or weights detected. Use --allow-demo only for pipeline checks")
         for key in ("left", "right"):
             if Path(entry[key]).resolve() != (manifest.parent / row[key]).resolve():
                 raise ValueError(f"{directory}: frame {i} {key} path/order mismatch")
         yield path
+
+
+def check_prediction_paths(files, references):
+    """One distinct prediction per method and frame, separate from the labels."""
+    labels = {p.resolve() for p in references}
+    outputs = set()
+    for method, paths in files.items():
+        for path in paths:
+            resolved = path.resolve()
+            if resolved in labels:
+                raise ValueError(f"{method}: prediction path is a reference file: {path}")
+            if resolved in outputs:
+                raise ValueError(f"{method}: duplicate prediction file: {path}")
+            outputs.add(resolved)
 
 
 def evaluate(manifest, methods, output, gt_scale=1.0, include_zero=False, allow_demo=False,
@@ -72,6 +99,8 @@ def evaluate(manifest, methods, output, gt_scale=1.0, include_zero=False, allow_
     if len(set(methods.values())) != len(methods):
         raise ValueError("Duplicate prediction directory")
     files = {key: list(predictions(folder, rows, manifest, allow_demo)) for key, folder in methods.items()}
+    check_prediction_paths(files, (manifest.parent / r[k] for r in rows
+                                   for k in ("disparity", "mask") if r.get(k)))
     totals = {key: StereoMetrics() for key in methods}
     scenes = defaultdict(StereoMetrics)
     reference_hash = sha256()
@@ -173,7 +202,12 @@ def model_settings(run_info):
               "gam_ransac_iterations", "gam_ransac_threshold", "gam_min_points",
               "depth_anything_encoder", "depth_anything_input_size", "mixed_precision",
               "corr_levels", "corr_radius", "n_downsample", "slow_fast_gru", "n_gru_layers")
-    return (details.get("architecture"), details.get("sha256", {}).get("prior"),
+    fields += ("iters", "max_width", "bidirectional", "min_disp", "num_disp", "block_size",
+               "demo_only", "cache_settings", "bypass_gate", "gem_weights")
+    if not details.get("architecture"):
+        fields += ("gam_output", "prior_blocks")
+    return ((details.get("training") or {}).get("step"),
+            details.get("architecture"), details.get("sha256", {}).get("prior"),
             details.get("parameters"), {k: config[k] for k in fields if k in config})
 
 
@@ -208,7 +242,17 @@ def aggregate(folders, output, pair=None):
                     raise ValueError(f"Repeated checkpoint for paired method {key}")
                 if digest:
                     used_weights.add((key, digest))
-        scene_runs.extend(dict(run=str(folder), **row) for row in read_csv(folder / "scenes.csv"))
+        scene_rows = read_csv(folder / "scenes.csv")
+        if not scene_rows:
+            raise ValueError(f"Empty scene scores in {folder}")
+        for row in scene_rows:
+            method = row["method"]
+            if method not in config["predictions"] or row["seed"] != ("" if seed is None else str(seed)):
+                raise ValueError(f"Scene method or seed mismatch in {folder}")
+            expected_id = config.get("run_ids", {}).get(method)
+            if expected_id and row["run_id"] != expected_id:
+                raise ValueError(f"Scene run ID mismatch in {folder}")
+            scene_runs.append(dict(run=str(folder), **row))
         current = (config.get("reference_sha256"), config.get("gt_convention"), config.get("strict"),
                    config.get("boundary"), config["manifest_sha256"], config["gt_scale"], config["include_zero"],
                    config["allow_demo"], sorted(config["predictions"]))
@@ -240,6 +284,8 @@ def aggregate(folders, output, pair=None):
             result[field + "_mean"] = mean(values)
             result[field + "_sd"] = stdev(values)
         summaries.append(result)
+    if seed_ids and len(seed_ids) != len(folders):
+        raise ValueError("Cannot mix labeled and unlabeled run seeds")
     if pair:
         if len(seed_ids) != len(folders):
             raise ValueError("Supply --seed for each run in the paired comparison")

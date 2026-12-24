@@ -40,6 +40,34 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "eval"):
             profile_forward(model.train(), value)
 
+    def test_cached_prior_is_registered_but_not_executed(self):
+        class CachedModel(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.depth_prior = nn.Linear(3, 3).requires_grad_(False)
+                self.stereo = nn.Linear(3, 3, bias=False)
+
+            def forward(self, image, mono_depth=None):
+                cue = self.depth_prior(image) if mono_depth is None else mono_depth
+                return self.stereo(image) + cue
+
+        model = CachedModel().eval()
+        image = torch.ones(2, 3)
+        cached = model.depth_prior(image)
+        output, report = profile_forward(model, image, mono_depth=cached)
+        torch.testing.assert_close(output, model(image))
+        prior = report["modules"]["depth_prior"]
+        self.assertEqual(prior["registered"]["frozen"], 12)
+        self.assertEqual(prior["used"]["total"], 0)
+        self.assertEqual(prior["supported_flops"], 0)
+        self.assertEqual(report["used"]["total"], 9)
+        self.assertNotIn("active_prior", report)
+        model.depth_prior = None
+        _, unloaded = profile_forward(model, image, mono_depth=cached)
+        self.assertNotIn("active_prior", unloaded)
+        self.assertEqual(unloaded["used"], report["used"])
+        self.assertEqual(unloaded["supported_flops"], report["supported_flops"])
+
     def test_published_profile(self):
         folder = RESULTS / "reference_impl"
         profile = json.loads((folder / "vits_profile.json").read_text(encoding="utf-8"))

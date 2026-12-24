@@ -80,7 +80,9 @@ def profile_forward(model, *inputs, **kwargs):
     metrics = dict(registered=count_parameters(model), used=count_parameters(model, usage.used),
                    supported_flops=sum(operators.values()), flops_by_operator=operators,
                    modules=modules, tensor_shapes=shapes)
-    if getattr(model, "depth_prior", None) is not None:
+    # A cached mono_depth bypasses the prior even when its weights are loaded.
+    # Keep the registered inventory but only trace taps for an actual prior call.
+    if calls["depth_prior"]:
         from scripts.profile_vit import active_prior
         metrics["active_prior"] = active_prior(model.depth_prior.model, usage.used)
     return output, metrics

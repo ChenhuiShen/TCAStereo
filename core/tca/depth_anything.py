@@ -131,17 +131,19 @@ class DepthAnythingV2Prior(nn.Module):
         # Mirrors the official lower-bound resize: the shorter side reaches the
         # configured input size, while both dimensions remain DINOv2/14 aligned.
         scale = max(self.input_size / float(height), self.input_size / float(width))
-        new_height = max(14, int(round(height * scale / 14.0)) * 14)
-        new_width = max(14, int(round(width * scale / 14.0)) * 14)
+        lower_bound = (self.input_size + 13) // 14 * 14
+        new_height = max(lower_bound, int(round(height * scale / 14.0)) * 14)
+        new_width = max(lower_bound, int(round(width * scale / 14.0)) * 14)
         return new_height, new_width
 
-    def forward(self, texture_image: torch.Tensor) -> torch.Tensor:
+    def forward(self, texture_image: torch.Tensor, *, pixel_scale: float = 255.0) -> torch.Tensor:
+        """Use 0–255 RGB throughout TCAStereo. Pass pixel_scale=1 for normalized tensors."""
         if texture_image.ndim != 4 or texture_image.shape[1] != 3:
             raise ValueError("texture_image must be [B, 3, H, W]")
         original_height, original_width = texture_image.shape[-2:]
-        image = texture_image.float()
-        if image.detach().amax() > 1.5:
-            image = image / 255.0
+        if pixel_scale not in (1.0, 255.0):
+            raise ValueError("Use pixel_scale=1 or 255")
+        image = texture_image.float() / pixel_scale
         target_shape = self._resize_shape(original_height, original_width)
         image = F.interpolate(image, size=target_shape, mode="bicubic", align_corners=False)
         image = (image - self.image_mean) / self.image_std

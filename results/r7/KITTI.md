@@ -29,7 +29,7 @@ python -m scripts.evaluate_kitti --year 2012 --manifest data/k12/val.jsonl --pap
 python -m scripts.evaluate_kitti --year 2015 --manifest data/k15/val.jsonl --paper-counts --output out/k15/run0.json
 ```
 
-For existing TCAStereo or baseline output directories, replace each `prediction` field with `left` and `right` image paths from inference. Keep the inference order. The shared prediction reader checks those paths against each saved prediction record.
+For existing TCAStereo or baseline output directories, replace each `prediction` field with `left` and `right` image paths from inference. Keep the inference order. The shared prediction reader checks those paths against each saved prediction record and verifies TCAStereo inference IDs when present. A direct `prediction` path identifies a standalone array and uses the manifest for provenance. Predictions must be distinct files, separate from the labels and foreground masks.
 
 ```sh
 python -m scripts.evaluate_kitti --year 2015 --manifest data/k15/val.jsonl --predictions out/k15/tca --output out/k15/tca.json

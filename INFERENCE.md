@@ -70,6 +70,14 @@ python scripts/setup_tca.py --backend cpu --encoder vits --demo
 
 ## 多帧推理与缓存
 
+在项目根目录按场景生成第三相机缓存。命令使用已经下载的 ViT-S 权重。
+
+```powershell
+.\.venv-tca\Scripts\python.exe cache_depth_prior.py --images "data/S01/rgb/*.png" --encoder vits --checkpoint checkpoints/depth_anything_v2/depth_anything_v2_vits.pth --prior-view texture --device cpu --output-directory cache/S01/rgb
+```
+
+同名图片请分场景保存。每份 `.npy` 旁边的 `.npy.json` 记录视角、模型层号、输入尺寸和校验值，移动时请一起保留。左视角缓存需要用左图和 `--prior-view left` 生成，分辨率必须等于未填充的左图。旧缓存若与第三相机图片同时出现在清单里，使用左视角前需核实来源并在对应行填写 `"mono_view":"left"`。
+
 `--manifest` 可读取训练清单，不要求 `disparity`。每行一个 JSON 对象，行内相对路径以清单目录为基准。在线推理需要 `texture`，使用 `mono_depth` 时可省略第三相机原图。缓存须覆盖第三相机完整视野，支持单通道 NPY、标准 PFM 和图像。若同时提供原图和缓存，会采用缓存并对齐到原图尺寸。
 
 ```jsonl
@@ -81,7 +89,7 @@ python scripts/setup_tca.py --backend cpu --encoder vits --demo
 .\.venv-tca\Scripts\python.exe infer_tca.py --manifest data/test.jsonl --checkpoint checkpoints/tca/tca_synthetic_demo_full.pth --no-shining --max-disp 192 --depth-anything-encoder vits --depth-anything-checkpoint checkpoints/depth_anything_v2/depth_anything_v2_vits.pth --output-directory out/batch
 ```
 
-也可使用 `--left "left/*.png" --right "right/*.png" --mono-depth "cache/*.npy"` 配合全局 `--calibration`、`--rt` 和 `--checkpoint`。通配符按文件名排序后逐项配对，数量必须相同。文件名或采集顺序不一致时请用清单明确对应关系。批量结果带序号，避免同名图片互相覆盖。重复使用同一输出目录会覆盖同名结果。
+也可使用 `--left "left/*.png" --right "right/*.png" --mono-depth "cache/*.npy"` 配合全局 `--calibration`、`--rt` 和 `--checkpoint`。通配符按文件名排序后逐项配对，数量必须相同。文件名或采集顺序不一致时请用清单明确对应关系。批量结果带序号，避免同名图片互相覆盖。每次推理建议使用新目录。同一目录内的逐帧报告必须与 `run.json` 的运行编号一致，评测工具会拒绝混用不同轮次的输出。
 
 ## 如何读结果
 

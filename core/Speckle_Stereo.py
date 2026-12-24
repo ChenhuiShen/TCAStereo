@@ -82,6 +82,10 @@ class SpeckleStereo(nn.Module):
         self.shining = args.shining
         if args.max_disp <= 0 or args.max_disp % (16 if self.shining else 32):
             raise ValueError("max_disp must be a positive multiple of 16 (signed) or 32 (unsigned)")
+        if args.n_downsample != 2 or args.n_gru_layers not in (1, 2, 3):
+            raise ValueError("Use --n-downsample 2 and one to three recurrent levels")
+        if args.corr_levels < 1 or args.corr_radius < 0:
+            raise ValueError("Use a positive number of correlation levels and a nonnegative radius")
         dims = args.hidden_dims
         self.cnet = MultiBasicEncoder(output_dim=[dims, dims], norm_fn="batch", downsample=args.n_downsample)
         self.r7 = getattr(args, "architecture", "legacy") == "r7"

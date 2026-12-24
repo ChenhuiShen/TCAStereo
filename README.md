@@ -151,9 +151,11 @@ By default, inference performs 32 FIU iterations, consistent with the setting us
 * `*_aligned_depth.npy/.png`: monocular depth aligned by GAM and transformed into the left-camera coordinate system;
 * `*_alignment.json`: `alpha`, `beta`, projection coverage, and runtime statistics.
 
-If the monocular prior has already been generated offline, use `--mono-depth "cache/*.npy"`. In this case, the Depth Anything V2 weights do not need to be loaded.
+For an [offline prior](REPRODUCIBILITY.md#offline-priors), use `--mono-depth "cache/*.npy"`. In this case, the Depth Anything V2 weights do not need to be loaded.
 
 ## 4. Training
+
+From the TCAStereo environment, download the verified Scene Flow initialization with `python -m baselines.weights --methods mocha`. The [initializer](scripts/initialize_stereo.py) transfers shared stereo tensors. This is a starting point for new training runs. For your own compatible pretrained stereo model, replace `--init-mocha` and its argument with `--restore-checkpoint path/to/stereo.pth`.
 
 For projected labels with a validity mask covering valid zeros, add `--include-zero` to the training and scoring commands. The training manifest uses the JSONL format, with one synchronized sample per line. See `configs/train_manifest.example.jsonl`:
 
@@ -169,7 +171,7 @@ python train_tca.py `
   --gt-convention right-left --seed 0 `
   --manifest datasets/speck3d/train.jsonl `
   --depth-anything-checkpoint checkpoints/depth_anything_v2/depth_anything_v2_vitl.pth `
-  --restore-checkpoint checkpoints/stereo_pretrain.pth `
+  --init-mocha checkpoints/baselines/mocha-stereo.pth `
   --image-size 256 512 `
   --batch-size 4 `
   --train-iters 22 `
@@ -179,7 +181,7 @@ python train_tca.py `
 
 The training script uses AdamW with `beta=(0.9, 0.999)` and a weight decay of `1e-4`, together with polynomial learning-rate decay, final smooth-L1 supervision, and iterative L1 supervision. Depth Anything V2 remains frozen throughout training.
 
-Supply a compatible full stereo checkpoint at the example path for initialization. It must contain the frozen feature extractor. GEM and FIU require training or fine-tuning with tri-camera data. Inference checks every enabled stereo and fusion module. The frozen depth prior is supplied separately.
+Both initialization paths require all retained frozen feature layers. GEM and FIU require training or fine-tuning with tri-camera data. Inference checks every enabled stereo and fusion module. The frozen depth prior is supplied separately.
 
 ## 5. Testing
 
